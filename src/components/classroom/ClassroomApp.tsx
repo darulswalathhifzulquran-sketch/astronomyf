@@ -488,7 +488,7 @@ export function ClassroomApp(){
   const [cmd,setCmd]=useState<CameraCmd>({number:0,dir:[0,0,1]});
   const [equatorLock,setEquatorLock]=useState(false);
   const [fullLock,setFullLock]=useState(false);
-  const permissions=classroomLockPermissions(equatorLock,fullLock,tool,Boolean(edit));
+
   const [placement,setPlacement]=useState<Place>("inside");
   const [color,setColor]=useState("#51a1ff");
   const [hexDraft,setHexDraft]=useState("#51a1ff");
@@ -515,6 +515,7 @@ export function ClassroomApp(){
   const stageRef=useRef<HTMLElement|null>(null);
   const [stageSize,setStageSize]=useState<XY>([1000,700]);
   const [edit,setEdit]=useState<Edit|null>(null);
+  const permissions=classroomLockPermissions(equatorLock,fullLock,tool,Boolean(edit));
   const [lineMenu,setLineMenu]=useState<LineMenu|null>(null);
   const holdRef=useRef<Hold|null>(null);
   const cancelHold=()=>{
