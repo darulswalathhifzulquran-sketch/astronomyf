@@ -25,6 +25,15 @@ describe("line touch-hold and double-click targeting", () => {
     const partial: DrawnLineCandidate[] = [{id:"a",kind:"mark",screen:[[0,0],null,[100,0]]}];
     expect(pickDrawnLine(partial, [50,0], 12, 12)).toBeNull();
   });
+  it("shows line actions for a full circle without exposing an imaginary endpoint",()=>{
+    const circle: DrawnLineCandidate = {
+      id:"circle", kind:"mark", closed:true,
+      screen:[[90,50],[50,90],[10,50],[50,10],[90,50]],
+    };
+    const hit=pickDrawnLine([circle],[90,50],18,26);
+    expect(hit?.id).toBe("circle");
+    expect(hit?.endpoint).toBeNull();
+  });
   it("cancels hold on drag but tolerates finger jitter", () => {
     expect(pressHasMoved([100,100],[109,107])).toBe(true);
     expect(pressHasMoved([100,100],[106,105])).toBe(false);

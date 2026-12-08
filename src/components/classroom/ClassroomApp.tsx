@@ -4,7 +4,7 @@ import { Html, Line, OrbitControls } from "@react-three/drei";
 import { Link } from "@tanstack/react-router";
 import * as THREE from "three";
 import type { OrbitControls as OrbitImpl } from "three-stdlib";
-import { ArrowLeft, Check, Compass, Eraser, Eye, EyeOff, Maximize2, MousePointer2, Palette, PenLine, RotateCcw, Ruler, Slash, Undo2, X, Shapes, Triangle, DraftingCompass, Redo2, Settings2, Gauge, Save, FolderOpen, FilePlus2, FileDown, FileUp, Link2, Type, Trash2, Pencil, Crosshair } from "lucide-react";
+import { ArrowLeft, Check, Compass, Eraser, Eye, EyeOff, Maximize2, MousePointer2, Palette, PenLine, RotateCcw, Ruler, Slash, Undo2, X, Shapes, Triangle, DraftingCompass, Redo2, Settings2, Gauge, Save, FolderOpen, FilePlus2, FileDown, FileUp, Link2, Type, Trash2, Pencil, Crosshair, Circle as CircleIcon } from "lucide-react";
 import { LAYERS, type LayerDef } from "@/data/layers";
 import { buildLayer } from "@/lib/astronomy/layerGeometry";
 import { computeSky, alignEquinoxesEastWest } from "@/lib/astronomy/sky";
@@ -16,15 +16,16 @@ import { cleanLineName, isValidStoredLineName, lineLabelPoint2D, lineLabelPoint3
 import { newProjectId, readProjects, writeProjects, type SavedProject } from "./projectStorage";
 import { centerAxisPaths, interpolate2, interpolate3, nearestProjectedSegment, perspectiveCorrectRatio } from "./joinGeometry";
 import { pickDrawnLine, pressHasMoved, type DrawnLineCandidate, type LinePick } from "./lineInteraction";
+import { freeCircleCenterFromPixel, freeCirclePoints, type CircleOrientation } from "./freeCircleGeometry";
 import "./Classroom.css";
 import "./ClassroomEnhancements.css";
 
 type Vec = [number,number,number];
 type XY = [number,number];
-type Tool = "orbit" | "pen" | "line" | "ruler" | "eraser" | "triangle" | "protractor" | "join" | "text3d";
+type Tool = "orbit" | "pen" | "line" | "ruler" | "eraser" | "triangle" | "protractor" | "join" | "text3d" | "circle";
 type Place = "inside" | "outside";
 type View = "outside" | "inside";
-type Mark = {id:string;points:Vec[];color:string;width:number;surface:boolean;inside:boolean;measure?:string|undefined;anchorA?:Vec|undefined;anchorB?:Vec|undefined;kind?:"pen"|"line"|"ruler";name?:string|undefined};
+type Mark = {id:string;points:Vec[];color:string;width:number;surface:boolean;inside:boolean;measure?:string|undefined;anchorA?:Vec|undefined;anchorB?:Vec|undefined;kind?:"pen"|"line"|"ruler"|"circle"|undefined;name?:string|undefined};
 type Stroke = {id:string;points:XY[];color:string;width:number;measure?:{x:number;y:number;label:string};name?:string|undefined};
 type Snapshot = {marks:Mark[];strokes:Stroke[];texts:TextAnnotation[]};
 type NameTask = {kind:"mark"|"stroke";ids:string[];index:number;editing:boolean};
@@ -32,7 +33,7 @@ type JoinEndpoint = {id:string;type:"mark";position:Vec} | {id:string;type:"stro
 type GeometryEntry = {layer:LayerDef;lines:THREE.Vector3[][];label:THREE.Vector3|undefined};
 type ProjectData = {
   visible:string[]; zenith:boolean; nadir:boolean; directions:boolean; seasons:number[];
-  showSphere:boolean; showNames:boolean; view:View; shape:boolean; placement:Place;
+  showSphere:boolean; showNames:boolean; view:View; shape:boolean; placement:Place; circleRadius?:number;
   color:string; width:number; marks:Mark[]; strokes:Stroke[]; texts:TextAnnotation[];
 };
 function validProjectData(value:unknown):value is ProjectData {
@@ -45,6 +46,7 @@ function validProjectData(value:unknown):value is ProjectData {
     (p.view==="inside"||p.view==="outside")&&(p.placement==="inside"||p.placement==="outside")&&
     typeof p.color==="string"&&/^#[0-9a-fA-F]{6}$/.test(p.color)&&
     typeof p.width==="number"&&p.width>=1&&p.width<=9&&
+    (p.circleRadius===undefined||(typeof p.circleRadius==="number"&&p.circleRadius>=0.12&&p.circleRadius<=0.48))&&
     Array.isArray(p.marks)&&p.marks.length<1000&&p.marks.every(m=>!!m&&typeof m.id==="string"&&
       typeof m.color==="string"&&/^#[0-9a-fA-F]{6}$/.test(m.color)&&
       typeof m.width==="number"&&m.width>=1&&m.width<=9&&
@@ -60,7 +62,7 @@ function validProjectData(value:unknown):value is ProjectData {
       /^#[0-9a-fA-F]{6}$/.test(x.color)&&typeof x.size==="number"&&x.size>=0.07&&x.size<=0.5&&
       typeof x.inside==="boolean"&&coord(x.position,3));
 }
-type Gesture = {pointer:number;kind:"screen"|"erase"|"free-line"|"edit"|"sphere"|"free-multi"|"hollow-pen"|"join";x:number;y:number;startX:number;startY:number;dragged:boolean;guide:boolean};
+type Gesture = {pointer:number;kind:"screen"|"erase"|"free-line"|"edit"|"sphere"|"free-multi"|"hollow-pen"|"join"|"circle";x:number;y:number;startX:number;startY:number;dragged:boolean;guide:boolean};
 type Edit = {id:string;endpoint:0|1;kind:"mark"|"stroke"};
 type LineMenu = {selection:LinePick;at:XY};
 type Hold = {pointer:number;start:XY;selection:LinePick;timer:number|null;
@@ -147,7 +149,8 @@ function cutMark(mark:Mark,p:XY,camera:THREE.Camera,w:number,h:number,view:View,
   if(!pts.some(q=>q&&Math.hypot(q[0]-p[0],q[1]-p[1])<radius))return [mark];
   let buffer:Vec[]=[];const pieces:Mark[]=[];
   const flush=()=>{if(buffer.length>=2)pieces.push({...mark,id:mark.id+"-cut-"+pieces.length,points:buffer,
-    anchorA:undefined,anchorB:undefined,measure:undefined,name:pieces.length===0?mark.name:undefined});buffer=[];};
+    anchorA:undefined,anchorB:undefined,measure:undefined,name:pieces.length===0?mark.name:undefined,
+    kind:mark.kind==="circle"?"pen":mark.kind});buffer=[];};
   for(let i=0;i<mark.points.length;i++){
     const q=pts[i];if(q&&Math.hypot(q[0]-p[0],q[1]-p[1])<radius)flush();
     else buffer.push(mark.points[i]!);
@@ -459,6 +462,8 @@ export function ClassroomApp(){
     setRecentColors(previous=>[normalized,...previous.filter(item=>item!==normalized)].slice(0,5));
   };
   const [width,setWidth]=useState(3);
+  const [circleRadius,setCircleRadius]=useState(0.32);
+  const [circlePending,setCirclePending]=useState<XY|null>(null);
   const [pending,setPending]=useState<Vec|null>(null);
   const [pendingScreen,setPendingScreen]=useState<XY|null>(null);
   const [pendingVertices,setPendingVertices]=useState<Vec[]>([]);
@@ -571,13 +576,14 @@ export function ClassroomApp(){
   };
 
   const chooseTool=(next:Tool)=>{
-    cancelHold();setLineMenu(null);
+    cancelHold();setLineMenu(null);setCirclePending(null);
     setTool(next);setPending(null);setPendingScreen(null);setPendingVertices([]);setPendingScreenVertices([]);setDrawing(null);setHollowPenDraft([]);hollowDraftRef.current=[];setEdit(null);setJoinFrom(null);
     setInfo(next==="orbit"?"Drag vertically N–S or horizontally E–W; scroll/pinch to zoom.":
       next==="eraser"?"Click any teacher-drawn line to remove it; drag across a portion to cut it.":
       next==="pen"?"Shape ON: follow ball skin. Inside + Shape OFF: draw hollow 3D segments. Drag along the ruler edge for a perfect straight stroke.":
       next==="join"?"Join: tap any position along a line, circle or arc, then another position. The second tap can also be in empty space.":
-      next==="text3d"?"Enter your text in the toolbox, then click a location on the globe to place it in 3D.": 
+      next==="text3d"?"Enter your text in the toolbox, then click a location on the globe to place it in 3D.":
+      next==="circle"?"Tap anywhere on the canvas, then choose Horizontal or Vertical to create a free 3D circle outside the sphere.": 
       next==="line"?"Shape ON: ball-surface arc. Inside + Shape OFF: 3D straight chord through the hollow interior. Outside + OFF: flat line.":
       next==="triangle"?"Choose three points. Shape ON draws spherical edges; OFF draws straight triangle sides.":
       next==="protractor"?"Choose vertex, first arm, second arm to measure the angle.":
@@ -884,7 +890,7 @@ export function ClassroomApp(){
       if(!camera||mark.points.length<2)continue;
       const step=Math.max(1,Math.ceil(mark.points.length/480));
       const points=mark.points.filter((_,i)=>i%step===0||i===mark.points.length-1);
-      candidates.push({id:mark.id,kind:"mark",screen:points.map(p=>
+      candidates.push({id:mark.id,kind:"mark",closed:mark.kind==="circle",screen:points.map(p=>
         !mark.surface||visiblePoint(p,camera,view,showSphere)?projectPoint(p,camera,w,h):null)});
     }
     for(const stroke of strokes){
@@ -978,6 +984,25 @@ export function ClassroomApp(){
     setLineMenu(null);setEdit(null);
     setInfo("Line and its attached label deleted. Undo can restore them.");
   };
+  const finishFreeCircle=(orientation:CircleOrientation)=>{
+    const pixel=circlePending,camera=cameraRef.current;
+    if(!pixel||!camera){setCirclePending(null);return;}
+    const center=freeCircleCenterFromPixel(pixel,camera,stageSize[0],stageSize[1]);
+    setCirclePending(null);
+    if(!center){setInfo("Could not place the circle. Tap inside the canvas and try again.");return;}
+    const right=new THREE.Vector3(1,0,0).applyQuaternion(camera.quaternion);
+    const points=freeCirclePoints(center,orientation,circleRadius,t(right),lite?64:96);
+    const id=makeId();
+    snapshot();
+    setMarks(old=>[...old,{
+      id,points,color,width:Math.max(2,width),kind:"circle",
+      surface:false,inside:false,
+    }]);
+    requestLineNames("mark",[id]);
+    setInfo(orientation==="horizontal"
+      ?"Outside horizontal 3D circle created; give it a name or skip."
+      :"Outside vertical 3D circle created; give it a name or skip.");
+  };
   const screenDown=(e:ReactPointerEvent<HTMLElement>)=>{
     if((e.target as Element).closest(".classroom-instrument"))return;
     if(!e.isPrimary){
@@ -985,7 +1010,7 @@ export function ClassroomApp(){
     }
     if(e.button!==0||gesture.current)return;
     const p=pixelFromClient(e.clientX,e.clientY);
-    if(nameTask||lineMenu)return;
+    if(nameTask||lineMenu||circlePending)return;
     if(e.pointerType!=="mouse"&&tool==="orbit"&&!edit){
       const selection=selectDrawnLine(p,true);
       if(selection){
@@ -1006,7 +1031,8 @@ export function ClassroomApp(){
     }
     const snap=(tool==="pen"||tool==="line")?guided(p):null;
     const useRuler=Boolean(snap);
-    const kind:Gesture["kind"]|null=tool==="join"?"join":
+    const kind:Gesture["kind"]|null=tool==="circle"?"circle":
+      tool==="join"?"join":
       tool==="text3d"?"sphere":
       edit?"edit":
       tool==="eraser"?"erase":
@@ -1129,7 +1155,12 @@ export function ClassroomApp(){
       return;
     }
     e.stopPropagation();
-    if(g.kind==="join"){
+    if(g.kind==="circle"){
+      if(!g.dragged){
+        setCirclePending(p);
+        setInfo("Choose Horizontal or Vertical to draw the circle outside the sphere.");
+      }
+    }else if(g.kind==="join"){
       if(!g.dragged)joinAt(p);
     }else if(g.kind==="hollow-pen"){
       const points=hollowDraftRef.current;
@@ -1271,17 +1302,17 @@ export function ClassroomApp(){
   const clear=()=>{
     if(!marks.length&&!strokes.length&&!texts.length&&!pending&&!pendingScreen&&!pendingVertices.length&&!pendingScreenVertices.length)return;
     if(!window.confirm("Clear all classroom drawings?"))return;
-    snapshot();cancelHold();setLineMenu(null);setNameTask(null);setMarks([]);setStrokes([]);setTexts([]);setJoinFrom(null);setPending(null);setPendingScreen(null);setPendingVertices([]);setPendingScreenVertices([]);setDrawing(null);setEdit(null);
+    snapshot();cancelHold();setCirclePending(null);setLineMenu(null);setNameTask(null);setMarks([]);setStrokes([]);setTexts([]);setJoinFrom(null);setPending(null);setPendingScreen(null);setPendingVertices([]);setPendingScreenVertices([]);setDrawing(null);setEdit(null);
     setInfo("Teacher drawings cleared; the original astronomical circles remain.");
   };
 
   const captureProject=():ProjectData=>({visible,zenith,nadir,directions,seasons,showSphere,showNames,
-    view,shape,placement,color,width,marks,strokes,texts});
+    view,shape,placement,color,width,circleRadius,marks,strokes,texts});
   const applyProject=(data:ProjectData)=>{
     setVisible(data.visible);setZenith(data.zenith);setNadir(data.nadir);setDirections(data.directions);
     setSeasons(data.seasons);setShowSphere(data.showSphere);setShowNames(data.showNames);
     setView(data.view);setShape(data.shape);setPlacement(data.placement);
-    setColor(data.color);setHexDraft(data.color);setWidth(data.width);
+    setColor(data.color);setHexDraft(data.color);setWidth(data.width);setCircleRadius(data.circleRadius??0.32);setCirclePending(null);
     cancelHold();setLineMenu(null);setEdit(null);
     setNameTask(null);setNameDraft("");setSelectedLineKey("");
     setMarks(data.marks);setStrokes(data.strokes);setTexts(data.texts);
@@ -1360,7 +1391,7 @@ export function ClassroomApp(){
     setMarks([]);setStrokes([]);setTexts([]);setHistory([]);setFuture([]);
     setVisible(DEFAULT_VISIBLE);setSeasons(SEASONS.map(x=>x.longitude));
     setZenith(true);setNadir(true);setDirections(true);setShowSphere(true);setShowNames(true);
-    setShape(true);setPlacement("inside");setView("outside");
+    setShape(true);setPlacement("inside");setView("outside");setCircleRadius(0.32);setCirclePending(null);
     setCmd(old=>({number:old.number+1,dir:[0,0,1]}));
     chooseTool("orbit");setActiveProjectId(null);setSelectedProjectId("");
     setProjectName("Untitled Classroom");setInfo("New classroom project ready.");
@@ -1432,6 +1463,8 @@ export function ClassroomApp(){
       <ToolButton active={tool==="eraser"} onClick={()=>chooseTool(tool==="eraser"?"orbit":"eraser")} label="Eraser"><Eraser size={22}/>Eraser</ToolButton>
       <ToolButton active={tool==="orbit"} onClick={()=>chooseTool("orbit")} label="Select and rotate sphere"><MousePointer2 size={22}/>Select</ToolButton>
       <ToolButton active={tool==="line"} onClick={()=>chooseTool(tool==="line"?"orbit":"line")} label="Straight line"><Slash size={22}/>Line</ToolButton>
+      <ToolButton active={tool==="circle"} onClick={()=>chooseTool(tool==="circle"?"orbit":"circle")}
+        label="Draw a free 3D circle outside the sphere"><CircleIcon size={22}/>Circle</ToolButton>
       <ToolButton active={tool==="join"} onClick={()=>chooseTool(tool==="join"?"orbit":"join")} label="Join anywhere along any lines or circles"><Link2 size={22}/>Join</ToolButton>
       <button type="button" className={"classroom-toolbar-icon"+(hasCenter?" is-active":"")}
         onClick={toggleCenter} aria-pressed={hasCenter} title="Add or remove center horizontal and vertical 3D lines">
@@ -1600,6 +1633,25 @@ export function ClassroomApp(){
             onClick={()=>{snapshot();setTexts(old=>old.filter(x=>x.id!==label.id));}}><Trash2 size={15}/></button>
         </div>)}
       </div>
+      <div className="classroom-tool-section classroom-free-circle-section">
+        <div className="classroom-section-title"><CircleIcon size={15}/> Free 3D Circle</div>
+        <button className={"classroom-feature-action"+(tool==="circle"?" on":"")}
+          type="button" onClick={()=>chooseTool(tool==="circle"?"orbit":"circle")}>
+          <CircleIcon size={16}/> {tool==="circle"?"Circle tool active · Tap anywhere":"Select Circle Tool"}
+        </button>
+        <label className="classroom-project-label">
+          Circle radius · {circleRadius.toFixed(2)} sphere units
+          <input type="range" min="0.12" max="0.48" step="0.01"
+            value={circleRadius} onChange={e=>setCircleRadius(Number(e.target.value))}
+            aria-label="Size of new free 3D circles"/>
+        </label>
+        <p className="classroom-hint">
+          Tap anywhere on the canvas (including outside the globe).
+          Then select Horizontal (level plane) or Vertical (upright plane).
+          The complete 3D circle stays outside the globe, remains editable,
+          and can be named, joined, saved or deleted like other teacher drawings.
+        </p>
+      </div>
       <div className="classroom-tool-section classroom-join-section">
         <div className="classroom-section-title"><Link2 size={15}/> Join line to line</div>
         <button className={"classroom-feature-action"+(tool==="join"?" on":"")} type="button"
@@ -1705,7 +1757,7 @@ export function ClassroomApp(){
       <div className="classroom-actions">
         <button onClick={undo} disabled={!edit&&!pending&&!pendingScreen&&!pendingVertices.length&&!pendingScreenVertices.length&&!history.length}><Undo2 size={15}/> Undo</button>
         <button onClick={clear} disabled={!pending&&!pendingScreen&&!pendingVertices.length&&!pendingScreenVertices.length&&marks.length===0&&strokes.length===0&&texts.length===0}><Eraser size={15}/> Clear</button>
-        <button onClick={()=>{cancelHold();setLineMenu(null);setNameTask(null);setSelectedLineKey("");setNameDraft("");setMarks([]);setStrokes([]);setTexts([]);setJoinFrom(null);setHistory([]);setFuture([]);setCompassVisible(false);setPending(null);setPendingScreen(null);setPendingVertices([]);setPendingScreenVertices([]);setEdit(null);setShowSphere(true);setShowNames(true);setRulerVisible(false);setProtractorVisible(false);setVisible(DEFAULT_VISIBLE);setSeasons(SEASONS.map(s=>s.longitude));setZenith(true);setNadir(true);setDirections(true);setView("outside");setCmd(old=>({number:old.number+1,dir:[0,0,1]}));setShape(true);chooseTool("orbit");}}><RotateCcw size={15}/> Reset</button>
+        <button onClick={()=>{cancelHold();setLineMenu(null);setCirclePending(null);setCircleRadius(0.32);setNameTask(null);setSelectedLineKey("");setNameDraft("");setMarks([]);setStrokes([]);setTexts([]);setJoinFrom(null);setHistory([]);setFuture([]);setCompassVisible(false);setPending(null);setPendingScreen(null);setPendingVertices([]);setPendingScreenVertices([]);setEdit(null);setShowSphere(true);setShowNames(true);setRulerVisible(false);setProtractorVisible(false);setVisible(DEFAULT_VISIBLE);setSeasons(SEASONS.map(s=>s.longitude));setZenith(true);setNadir(true);setDirections(true);setView("outside");setCmd(old=>({number:old.number+1,dir:[0,0,1]}));setShape(true);chooseTool("orbit");}}><RotateCcw size={15}/> Reset</button>
       </div>
     </aside>
     {edit&&!nameTask&&<div className="classroom-endpoint-banner" role="status">
@@ -1715,6 +1767,31 @@ export function ClassroomApp(){
       <button type="button" onClick={()=>{setEdit(null);setInfo("Endpoint editing canceled.");}}>
         <X size={15}/> Cancel
       </button>
+    </div>}
+    {circlePending&&<div className="classroom-circle-choice-backdrop">
+      <div className="classroom-circle-choice" role="dialog" aria-modal="true"
+        aria-labelledby="classroom-circle-choice-title"
+        onKeyDown={e=>{if(e.key==="Escape"){e.preventDefault();setCirclePending(null);}}}>
+        <span className="classroom-circle-choice-kicker">NEW 3D CIRCLE</span>
+        <h2 id="classroom-circle-choice-title">Circle orientation</h2>
+        <p>Choose how the circle should stand in 3D space. Its position is already selected outside the sphere.</p>
+        <div className="classroom-circle-orientations">
+          <button type="button" autoFocus onClick={()=>finishFreeCircle("horizontal")}>
+            <CircleIcon size={25}/><strong>Horizontal</strong><small>Level / flat circle</small>
+          </button>
+          <button type="button" onClick={()=>finishFreeCircle("vertical")}>
+            <CircleIcon size={25}/><strong>Vertical</strong><small>Upright circle</small>
+          </button>
+        </div>
+        <label className="classroom-circle-radius-label">Radius · {circleRadius.toFixed(2)}
+          <input type="range" min="0.12" max="0.48" step="0.01"
+            value={circleRadius} onChange={e=>setCircleRadius(Number(e.target.value))}/>
+        </label>
+        <button type="button" className="classroom-circle-choice-cancel"
+          onClick={()=>{setCirclePending(null);setInfo("Circle creation canceled.");}}>
+          <X size={16}/> Cancel
+        </button>
+      </div>
     </div>}
     {lineMenu&&contextualLine&&<div className="classroom-line-menu-backdrop"
       onClick={()=>setLineMenu(null)}>

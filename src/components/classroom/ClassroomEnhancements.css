@@ -513,3 +513,71 @@
   overflow-wrap: normal !important;
   word-break: keep-all !important;
 }
+
+
+/* Orientation chooser for independent 3D circles. Compact on Android. */
+.classroom-root.classroom-v2 .classroom-circle-choice-backdrop{
+  position:absolute;inset:0;z-index:72;
+  display:flex;align-items:center;justify-content:center;
+  padding:15px;background:rgba(3,16,32,.63);
+  overscroll-behavior:contain;
+}
+.classroom-root.classroom-v2 .classroom-circle-choice{
+  width:min(410px,100%);max-height:min(84dvh,650px);overflow-y:auto;
+  display:flex;flex-direction:column;gap:12px;
+  padding:clamp(17px,4vw,24px);
+  background:#eef5fc;color:#183955;
+  border:1px solid #c0d4e8;border-radius:18px;
+  box-shadow:0 18px 40px rgba(0,0,0,.29);
+  font-family:"IBM Plex Sans",Arial,sans-serif;
+}
+.classroom-root.classroom-v2 .classroom-circle-choice-kicker{
+  font-size:10px;font-weight:800;letter-spacing:.13em;color:#4d6f92;
+}
+.classroom-root.classroom-v2 .classroom-circle-choice h2{
+  font-size:21px;font-weight:800;line-height:1.2;margin:0;color:#173653;
+}
+.classroom-root.classroom-v2 .classroom-circle-choice p{
+  font-size:12px;line-height:1.6;margin:0;color:#476884;
+}
+.classroom-root.classroom-v2 .classroom-circle-orientations{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;
+}
+.classroom-root.classroom-v2 .classroom-circle-orientations button{
+  min-height:112px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;
+  padding:13px 7px;background:#fff;color:#164976;
+  border:1px solid #a9c6df;border-radius:13px;cursor:pointer;
+  transition:background .16s,border-color .16s;
+}
+.classroom-root.classroom-v2 .classroom-circle-orientations button:hover,
+.classroom-root.classroom-v2 .classroom-circle-orientations button:focus-visible{
+  background:#e4f2ff;border-color:#3884bf;
+}
+.classroom-root.classroom-v2 .classroom-circle-orientations button:nth-child(2) svg{
+  transform:rotateX(65deg);
+}
+.classroom-root.classroom-v2 .classroom-circle-orientations strong{
+  font-size:13px;font-weight:800;
+}
+.classroom-root.classroom-v2 .classroom-circle-orientations small{
+  font-size:10px;color:#5e7a93;
+}
+.classroom-root.classroom-v2 .classroom-circle-radius-label{
+  display:flex;flex-direction:column;gap:9px;
+  font-size:11px;font-weight:750;color:#2b5275;
+}
+.classroom-root.classroom-v2 .classroom-circle-radius-label input{
+  width:100%;accent-color:#2d7cb9;
+}
+.classroom-root.classroom-v2 .classroom-circle-choice-cancel{
+  display:flex;gap:8px;justify-content:center;align-items:center;
+  width:100%;min-height:42px;border:1px solid #b9ccdb;border-radius:10px;
+  background:transparent;color:#3d5872;font-weight:700;font-size:12px;cursor:pointer;
+}
+@media (max-width:620px){
+  .classroom-root.classroom-v2 .classroom-circle-choice{
+    width:min(100%,400px);border-radius:15px;
+  }
+  .classroom-root.classroom-v2 .classroom-circle-orientations button{min-height:106px;}
+  .classroom-root.classroom-v2 .classroom-circle-orientations button:active{background:#deefff;}
+}
