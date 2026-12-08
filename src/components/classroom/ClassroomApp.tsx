@@ -16,7 +16,7 @@ import { cleanLineName, isValidStoredLineName, lineLabelPoint2D, lineLabelPoint3
 import { newProjectId, readProjects, writeProjects, type SavedProject } from "./projectStorage";
 import { centerAxisPaths, interpolate2, interpolate3, nearestProjectedSegment, perspectiveCorrectRatio } from "./joinGeometry";
 import { pickDrawnLine, pressHasMoved, type DrawnLineCandidate, type LinePick } from "./lineInteraction";
-import { freeCircleCenterFromPixel, freeCirclePoints, type CircleOrientation } from "./freeCircleGeometry";
+import { sphericalRoundPoints, roundLabelAnchor, type CircleOrientation } from "./freeCircleGeometry";
 import "./Classroom.css";
 import "./ClassroomEnhancements.css";
 
@@ -337,9 +337,17 @@ function ClassroomCamera({view,cmd,enabled}:{view:View;cmd:CameraCmd;enabled:boo
 function MarkLine({mark,view,showSphere,edit}:{mark:Mark;view:View;showSphere:boolean;edit:Edit|null}){
   if(mark.points.length<2)return null;
   const midpoint=mark.points[Math.floor(mark.points.length/2)]!;
-  const namePoint=mark.name?lineLabelPoint3D(mark.points):null;
+  // Full closed rounds must show their optional name at the teacher's tap,
+  // not halfway around the ring on the far (possibly hidden) hemisphere.
+  const namePoint=mark.name
+    ?mark.kind==="circle"&&mark.surface&&mark.anchorA
+      ?t(v(mark.anchorA).normalize().multiplyScalar(view==="inside"?0.94:1.065))
+      :lineLabelPoint3D(mark.points)
+    :null;
   return <group>
-    <Line points={mark.points.map(p=>new THREE.Vector3(...p))}
+    <Line points={mark.points.map(p=>
+      new THREE.Vector3(...p).multiplyScalar(mark.kind==="circle"&&mark.surface
+        ?view==="inside"?0.992:1.008:1))}
       color={mark.color} lineWidth={mark.width+0.7}
       opacity={1} transparent depthTest={mark.surface&&showSphere&&view==="outside"}
       depthWrite={false} raycast={()=>null}/>
@@ -462,8 +470,7 @@ export function ClassroomApp(){
     setRecentColors(previous=>[normalized,...previous.filter(item=>item!==normalized)].slice(0,5));
   };
   const [width,setWidth]=useState(3);
-  const [circleRadius,setCircleRadius]=useState(0.32);
-  const [circlePending,setCirclePending]=useState<XY|null>(null);
+  const [circlePending,setCirclePending]=useState<Vec|null>(null);
   const [pending,setPending]=useState<Vec|null>(null);
   const [pendingScreen,setPendingScreen]=useState<XY|null>(null);
   const [pendingVertices,setPendingVertices]=useState<Vec[]>([]);
@@ -583,7 +590,7 @@ export function ClassroomApp(){
       next==="pen"?"Shape ON: follow ball skin. Inside + Shape OFF: draw hollow 3D segments. Drag along the ruler edge for a perfect straight stroke.":
       next==="join"?"Join: tap any position along a line, circle or arc, then another position. The second tap can also be in empty space.":
       next==="text3d"?"Enter your text in the toolbox, then click a location on the globe to place it in 3D.":
-      next==="circle"?"Tap anywhere on the canvas, then choose Horizontal or Vertical to create a free 3D circle outside the sphere.": 
+      next==="circle"?"Tap a point on the sphere, then choose Horizontal (latitude-like) or Vertical (meridian-like) to draw a complete spherical round.": 
       next==="line"?"Shape ON: ball-surface arc. Inside + Shape OFF: 3D straight chord through the hollow interior. Outside + OFF: flat line.":
       next==="triangle"?"Choose three points. Shape ON draws spherical edges; OFF draws straight triangle sides.":
       next==="protractor"?"Choose vertex, first arm, second arm to measure the angle.":
@@ -984,24 +991,27 @@ export function ClassroomApp(){
     setLineMenu(null);setEdit(null);
     setInfo("Line and its attached label deleted. Undo can restore them.");
   };
-  const finishFreeCircle=(orientation:CircleOrientation)=>{
-    const pixel=circlePending,camera=cameraRef.current;
-    if(!pixel||!camera){setCirclePending(null);return;}
-    const center=freeCircleCenterFromPixel(pixel,camera,stageSize[0],stageSize[1]);
+  const finishSphericalRound=(orientation:CircleOrientation)=>{
+    const tap=circlePending;
+    if(!tap){setCirclePending(null);return;}
+    const points=sphericalRoundPoints(tap,orientation,lite?96:160);
     setCirclePending(null);
-    if(!center){setInfo("Could not place the circle. Tap inside the canvas and try again.");return;}
-    const right=new THREE.Vector3(1,0,0).applyQuaternion(camera.quaternion);
-    const points=freeCirclePoints(center,orientation,circleRadius,t(right),lite?64:96);
+    if(!points){
+      setInfo("At the exact pole, a horizontal round has zero radius. Tap slightly lower on the sphere.");
+      return;
+    }
+    const anchor=roundLabelAnchor(tap);
     const id=makeId();
     snapshot();
     setMarks(old=>[...old,{
       id,points,color,width:Math.max(2,width),kind:"circle",
-      surface:false,inside:false,
+      surface:true,inside:view==="inside",
+      anchorA:anchor??undefined,
     }]);
     requestLineNames("mark",[id]);
     setInfo(orientation==="horizontal"
-      ?"Outside horizontal 3D circle created; give it a name or skip."
-      :"Outside vertical 3D circle created; give it a name or skip.");
+      ?"Full horizontal round drawn on the sphere at the tapped height. Name it or skip."
+      :"Full vertical meridian-like round drawn on the sphere through the tapped position. Name it or skip.");
   };
   const screenDown=(e:ReactPointerEvent<HTMLElement>)=>{
     if((e.target as Element).closest(".classroom-instrument"))return;
@@ -1157,8 +1167,13 @@ export function ClassroomApp(){
     e.stopPropagation();
     if(g.kind==="circle"){
       if(!g.dragged){
-        setCirclePending(p);
-        setInfo("Choose Horizontal or Vertical to draw the circle outside the sphere.");
+        const tap=sphereFromPixel(p);
+        if(tap){
+          setCirclePending(tap);
+          setInfo("Choose Horizontal or Vertical to draw a full round on the sphere.");
+        }else{
+          setInfo("Round tool: tap ON the sphere, not on the empty canvas.");
+        }
       }
     }else if(g.kind==="join"){
       if(!g.dragged)joinAt(p);
@@ -1307,12 +1322,12 @@ export function ClassroomApp(){
   };
 
   const captureProject=():ProjectData=>({visible,zenith,nadir,directions,seasons,showSphere,showNames,
-    view,shape,placement,color,width,circleRadius,marks,strokes,texts});
+    view,shape,placement,color,width,marks,strokes,texts});
   const applyProject=(data:ProjectData)=>{
     setVisible(data.visible);setZenith(data.zenith);setNadir(data.nadir);setDirections(data.directions);
     setSeasons(data.seasons);setShowSphere(data.showSphere);setShowNames(data.showNames);
     setView(data.view);setShape(data.shape);setPlacement(data.placement);
-    setColor(data.color);setHexDraft(data.color);setWidth(data.width);setCircleRadius(data.circleRadius??0.32);setCirclePending(null);
+    setColor(data.color);setHexDraft(data.color);setWidth(data.width);setCirclePending(null);
     cancelHold();setLineMenu(null);setEdit(null);
     setNameTask(null);setNameDraft("");setSelectedLineKey("");
     setMarks(data.marks);setStrokes(data.strokes);setTexts(data.texts);
@@ -1391,7 +1406,7 @@ export function ClassroomApp(){
     setMarks([]);setStrokes([]);setTexts([]);setHistory([]);setFuture([]);
     setVisible(DEFAULT_VISIBLE);setSeasons(SEASONS.map(x=>x.longitude));
     setZenith(true);setNadir(true);setDirections(true);setShowSphere(true);setShowNames(true);
-    setShape(true);setPlacement("inside");setView("outside");setCircleRadius(0.32);setCirclePending(null);
+    setShape(true);setPlacement("inside");setView("outside");setCirclePending(null);
     setCmd(old=>({number:old.number+1,dir:[0,0,1]}));
     chooseTool("orbit");setActiveProjectId(null);setSelectedProjectId("");
     setProjectName("Untitled Classroom");setInfo("New classroom project ready.");
@@ -1464,7 +1479,7 @@ export function ClassroomApp(){
       <ToolButton active={tool==="orbit"} onClick={()=>chooseTool("orbit")} label="Select and rotate sphere"><MousePointer2 size={22}/>Select</ToolButton>
       <ToolButton active={tool==="line"} onClick={()=>chooseTool(tool==="line"?"orbit":"line")} label="Straight line"><Slash size={22}/>Line</ToolButton>
       <ToolButton active={tool==="circle"} onClick={()=>chooseTool(tool==="circle"?"orbit":"circle")}
-        label="Draw a free 3D circle outside the sphere"><CircleIcon size={22}/>Circle</ToolButton>
+        label="Draw an independent full round on the sphere"><CircleIcon size={22}/>Round</ToolButton>
       <ToolButton active={tool==="join"} onClick={()=>chooseTool(tool==="join"?"orbit":"join")} label="Join anywhere along any lines or circles"><Link2 size={22}/>Join</ToolButton>
       <button type="button" className={"classroom-toolbar-icon"+(hasCenter?" is-active":"")}
         onClick={toggleCenter} aria-pressed={hasCenter} title="Add or remove center horizontal and vertical 3D lines">
@@ -1634,22 +1649,17 @@ export function ClassroomApp(){
         </div>)}
       </div>
       <div className="classroom-tool-section classroom-free-circle-section">
-        <div className="classroom-section-title"><CircleIcon size={15}/> Free 3D Circle</div>
+        <div className="classroom-section-title"><CircleIcon size={15}/> Spherical Round</div>
         <button className={"classroom-feature-action"+(tool==="circle"?" on":"")}
           type="button" onClick={()=>chooseTool(tool==="circle"?"orbit":"circle")}>
-          <CircleIcon size={16}/> {tool==="circle"?"Circle tool active · Tap anywhere":"Select Circle Tool"}
+          <CircleIcon size={16}/> {tool==="circle"?"Round tool active · Tap the sphere":"Select Round Tool"}
         </button>
-        <label className="classroom-project-label">
-          Circle radius · {circleRadius.toFixed(2)} sphere units
-          <input type="range" min="0.12" max="0.48" step="0.01"
-            value={circleRadius} onChange={e=>setCircleRadius(Number(e.target.value))}
-            aria-label="Size of new free 3D circles"/>
-        </label>
         <p className="classroom-hint">
-          Tap anywhere on the canvas (including outside the globe).
-          Then select Horizontal (level plane) or Vertical (upright plane).
-          The complete 3D circle stays outside the globe, remains editable,
-          and can be named, joined, saved or deleted like other teacher drawings.
+          Tap any point ON the celestial sphere and choose the orientation.
+          Horizontal creates a full latitude-like round at the tapped height.
+          Vertical creates a full meridian-like great circle through the tapped point.
+          Both follow the sphere surface like the built-in astronomical circles.
+          Add a name or skip; Join, Delete, Undo and Save/Open remain available.
         </p>
       </div>
       <div className="classroom-tool-section classroom-join-section">
@@ -1757,7 +1767,7 @@ export function ClassroomApp(){
       <div className="classroom-actions">
         <button onClick={undo} disabled={!edit&&!pending&&!pendingScreen&&!pendingVertices.length&&!pendingScreenVertices.length&&!history.length}><Undo2 size={15}/> Undo</button>
         <button onClick={clear} disabled={!pending&&!pendingScreen&&!pendingVertices.length&&!pendingScreenVertices.length&&marks.length===0&&strokes.length===0&&texts.length===0}><Eraser size={15}/> Clear</button>
-        <button onClick={()=>{cancelHold();setLineMenu(null);setCirclePending(null);setCircleRadius(0.32);setNameTask(null);setSelectedLineKey("");setNameDraft("");setMarks([]);setStrokes([]);setTexts([]);setJoinFrom(null);setHistory([]);setFuture([]);setCompassVisible(false);setPending(null);setPendingScreen(null);setPendingVertices([]);setPendingScreenVertices([]);setEdit(null);setShowSphere(true);setShowNames(true);setRulerVisible(false);setProtractorVisible(false);setVisible(DEFAULT_VISIBLE);setSeasons(SEASONS.map(s=>s.longitude));setZenith(true);setNadir(true);setDirections(true);setView("outside");setCmd(old=>({number:old.number+1,dir:[0,0,1]}));setShape(true);chooseTool("orbit");}}><RotateCcw size={15}/> Reset</button>
+        <button onClick={()=>{cancelHold();setLineMenu(null);setCirclePending(null);setNameTask(null);setSelectedLineKey("");setNameDraft("");setMarks([]);setStrokes([]);setTexts([]);setJoinFrom(null);setHistory([]);setFuture([]);setCompassVisible(false);setPending(null);setPendingScreen(null);setPendingVertices([]);setPendingScreenVertices([]);setEdit(null);setShowSphere(true);setShowNames(true);setRulerVisible(false);setProtractorVisible(false);setVisible(DEFAULT_VISIBLE);setSeasons(SEASONS.map(s=>s.longitude));setZenith(true);setNadir(true);setDirections(true);setView("outside");setCmd(old=>({number:old.number+1,dir:[0,0,1]}));setShape(true);chooseTool("orbit");}}><RotateCcw size={15}/> Reset</button>
       </div>
     </aside>
     {edit&&!nameTask&&<div className="classroom-endpoint-banner" role="status">
@@ -1772,21 +1782,17 @@ export function ClassroomApp(){
       <div className="classroom-circle-choice" role="dialog" aria-modal="true"
         aria-labelledby="classroom-circle-choice-title"
         onKeyDown={e=>{if(e.key==="Escape"){e.preventDefault();setCirclePending(null);}}}>
-        <span className="classroom-circle-choice-kicker">NEW 3D CIRCLE</span>
-        <h2 id="classroom-circle-choice-title">Circle orientation</h2>
-        <p>Choose how the circle should stand in 3D space. Its position is already selected outside the sphere.</p>
+        <span className="classroom-circle-choice-kicker">NEW SPHERICAL ROUND</span>
+        <h2 id="classroom-circle-choice-title">Round orientation</h2>
+        <p>Choose which full round should pass through the point you tapped on the sphere.</p>
         <div className="classroom-circle-orientations">
-          <button type="button" autoFocus onClick={()=>finishFreeCircle("horizontal")}>
-            <CircleIcon size={25}/><strong>Horizontal</strong><small>Level / flat circle</small>
+          <button type="button" autoFocus onClick={()=>finishSphericalRound("horizontal")}>
+            <CircleIcon size={25}/><strong>Horizontal</strong><small>Latitude-like round</small>
           </button>
-          <button type="button" onClick={()=>finishFreeCircle("vertical")}>
-            <CircleIcon size={25}/><strong>Vertical</strong><small>Upright circle</small>
+          <button type="button" onClick={()=>finishSphericalRound("vertical")}>
+            <CircleIcon size={25}/><strong>Vertical</strong><small>Meridian-like round</small>
           </button>
         </div>
-        <label className="classroom-circle-radius-label">Radius · {circleRadius.toFixed(2)}
-          <input type="range" min="0.12" max="0.48" step="0.01"
-            value={circleRadius} onChange={e=>setCircleRadius(Number(e.target.value))}/>
-        </label>
         <button type="button" className="classroom-circle-choice-cancel"
           onClick={()=>{setCirclePending(null);setInfo("Circle creation canceled.");}}>
           <X size={16}/> Cancel

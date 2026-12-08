@@ -1,59 +1,64 @@
-import * as THREE from "three";
-
+/** Independent full rounds drawn ON the Classroom unit celestial sphere.
+ *
+ * Every point lies on x² + y² + z² = 1. Horizontal rounds are latitude-like
+ * small circles in a constant-height Y plane. Vertical rounds are meridian-like
+ * great circles in a plane containing the Y (zenith/nadir) axis.
+ *
+ * The tap is always on the resulting circle; there is no outside placement
+ * plane, radius control, or arbitrary off-sphere center.
+ */
 export type Vector3Tuple = [number,number,number];
 export type CircleOrientation = "horizontal" | "vertical";
 
-/** A complete, closed world-space circle, independent of the celestial shell.
- * Horizontal: parallel to the X-Z horizon plane (constant Y).
- * Vertical: upright plane spanned by world up and camera horizontal-right.
- */
-export function freeCirclePoints(
-  center: Vector3Tuple,
+const DEFAULT_SEGMENTS = 128;
+
+/** Return a closed unit-sphere loop; null means a degenerate horizontal
+ * circle at a pole, where no round could be drawn at the requested height. */
+export function sphericalRoundPoints(
+  tap: Vector3Tuple,
   orientation: CircleOrientation,
-  radius = 0.32,
-  cameraRight: Vector3Tuple = [1,0,0],
-  segments = 96,
-): Vector3Tuple[] {
-  const r = Math.min(0.48, Math.max(0.12, Number.isFinite(radius) ? radius : 0.32));
-  const count = Math.min(256, Math.max(24, Math.round(segments)));
-  const right = new THREE.Vector3(cameraRight[0],0,cameraRight[2]);
-  if(right.lengthSq()<0.00001)right.set(1,0,0);
-  right.normalize();
-  const result: Vector3Tuple[] = [];
-  for(let i=0;i<=count;i++){
-    const theta=2*Math.PI*i/count;
-    const c=Math.cos(theta),s=Math.sin(theta);
-    const p=orientation==="horizontal"
-      ? [center[0]+r*c,center[1],center[2]+r*s]
-      : [center[0]+r*right.x*c,center[1]+r*s,center[2]+r*right.z*c];
-    result.push(p as Vector3Tuple);
+  segments = DEFAULT_SEGMENTS,
+): Vector3Tuple[] | null {
+  if(!tap.every(Number.isFinite))return null;
+  const length=Math.hypot(tap[0],tap[1],tap[2]);
+  if(length<1e-10)return null;
+  const px=tap[0]/length, py=tap[1]/length, pz=tap[2]/length;
+  const count=Math.max(48,Math.min(256,Math.round(segments)));
+  const points:Vector3Tuple[]=[];
+  const theta0=Math.atan2(pz,px);
+
+  if(orientation==="horizontal"){
+    // The circle is the intersection of the sphere with y = py.
+    const r=Math.sqrt(Math.max(0,1-py*py));
+    if(r<0.04)return null;
+    for(let i=0;i<count;i++){
+      const a=theta0+Math.PI*2*i/count;
+      points.push([r*Math.cos(a),py,r*Math.sin(a)]);
+    }
+  }else{
+    // Through both poles and the tapped position. This always produces a
+    // proper great circle. At the poles, choose the fixed E/W meridian.
+    const horizontalLength=Math.hypot(px,pz);
+    const hx=horizontalLength<1e-8?1:px/horizontalLength;
+    const hz=horizontalLength<1e-8?0:pz/horizontalLength;
+    // Parameter chosen so point[0] equals the tapped location (except exactly
+    // at the poles, where all meridians meet).
+    const start=Math.atan2(py,horizontalLength);
+    for(let i=0;i<count;i++){
+      const a=start+Math.PI*2*i/count;
+      points.push([hx*Math.cos(a),Math.sin(a),hz*Math.cos(a)]);
+    }
   }
-  result[result.length-1]=[...result[0]!] as Vector3Tuple; // exact closed seam
-  return result;
+  // Explicitly close with the exact first value so join/snapping and Save
+  // get one logically closed polyline without a numerical seam.
+  points.push([...points[0]!] as Vector3Tuple);
+  return points;
 }
 
-/** Any canvas tap (including empty background) becomes a true 3D position.
- * The placement plane is in front of the outer celestial sphere, not on it.
- * A new ring of radius <= .48 stays completely outside the unit sphere.
- */
-export function freeCircleCenterFromPixel(
-  pixel: [number,number], camera: THREE.Camera, width:number, height:number,
-):Vector3Tuple|null {
-  if(width<=0||height<=0)return null;
-  camera.updateMatrixWorld();
-  const forward=camera.getWorldDirection(new THREE.Vector3()).normalize();
-  // An outside observer looks toward the origin. An inside observer
-  // looks outward through the sphere. Both place on the near exterior.
-  const front=camera.position.length()>1.05
-    ?camera.position.clone().normalize().multiplyScalar(1.65)
-    :camera.position.clone().addScaledVector(forward,1.65);
-  const raycaster=new THREE.Raycaster();
-  raycaster.setFromCamera(new THREE.Vector2(pixel[0]/width*2-1,1-pixel[1]/height*2),camera);
-  const plane=new THREE.Plane().setFromNormalAndCoplanarPoint(forward,front);
-  const point=raycaster.ray.intersectPlane(plane,new THREE.Vector3());
-  if(!point||![point.x,point.y,point.z].every(Number.isFinite))return null;
-  // Guard against wildly off-screen pointer events.
-  if(point.length()>30)return null;
-  if(point.length()<1.56)point.setLength(1.56);
-  return [point.x,point.y,point.z];
+/** Sphere-surface anchor for the optional round label, at the tapped point,
+ * rather than the opposite/back side of the full closed loop. */
+export function roundLabelAnchor(tap: Vector3Tuple): Vector3Tuple | null {
+  const distance=Math.hypot(...tap);
+  if(!Number.isFinite(distance)||distance<1e-10)return null;
+  return [tap[0]/distance,tap[1]/distance,tap[2]/distance];
 }
