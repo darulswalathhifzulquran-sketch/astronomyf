@@ -984,6 +984,25 @@ export function ClassroomApp(){
     setLineMenu(null);setEdit(null);
     setInfo("Line and its attached label deleted. Undo can restore them.");
   };
+  const finishFreeCircle=(orientation:CircleOrientation)=>{
+    const pixel=circlePending,camera=cameraRef.current;
+    if(!pixel||!camera){setCirclePending(null);return;}
+    const center=freeCircleCenterFromPixel(pixel,camera,stageSize[0],stageSize[1]);
+    setCirclePending(null);
+    if(!center){setInfo("Could not place the circle. Tap inside the canvas and try again.");return;}
+    const right=new THREE.Vector3(1,0,0).applyQuaternion(camera.quaternion);
+    const points=freeCirclePoints(center,orientation,circleRadius,t(right),lite?64:96);
+    const id=makeId();
+    snapshot();
+    setMarks(old=>[...old,{
+      id,points,color,width:Math.max(2,width),kind:"circle",
+      surface:false,inside:false,
+    }]);
+    requestLineNames("mark",[id]);
+    setInfo(orientation==="horizontal"
+      ?"Outside horizontal 3D circle created; give it a name or skip."
+      :"Outside vertical 3D circle created; give it a name or skip.");
+  };
   const screenDown=(e:ReactPointerEvent<HTMLElement>)=>{
     if((e.target as Element).closest(".classroom-instrument"))return;
     if(!e.isPrimary){
@@ -991,7 +1010,7 @@ export function ClassroomApp(){
     }
     if(e.button!==0||gesture.current)return;
     const p=pixelFromClient(e.clientX,e.clientY);
-    if(nameTask||lineMenu)return;
+    if(nameTask||lineMenu||circlePending)return;
     if(e.pointerType!=="mouse"&&tool==="orbit"&&!edit){
       const selection=selectDrawnLine(p,true);
       if(selection){
@@ -1012,7 +1031,8 @@ export function ClassroomApp(){
     }
     const snap=(tool==="pen"||tool==="line")?guided(p):null;
     const useRuler=Boolean(snap);
-    const kind:Gesture["kind"]|null=tool==="join"?"join":
+    const kind:Gesture["kind"]|null=tool==="circle"?"circle":
+      tool==="join"?"join":
       tool==="text3d"?"sphere":
       edit?"edit":
       tool==="eraser"?"erase":
@@ -1135,7 +1155,12 @@ export function ClassroomApp(){
       return;
     }
     e.stopPropagation();
-    if(g.kind==="join"){
+    if(g.kind==="circle"){
+      if(!g.dragged){
+        setCirclePending(p);
+        setInfo("Choose Horizontal or Vertical to draw the circle outside the sphere.");
+      }
+    }else if(g.kind==="join"){
       if(!g.dragged)joinAt(p);
     }else if(g.kind==="hollow-pen"){
       const points=hollowDraftRef.current;
@@ -1277,17 +1302,17 @@ export function ClassroomApp(){
   const clear=()=>{
     if(!marks.length&&!strokes.length&&!texts.length&&!pending&&!pendingScreen&&!pendingVertices.length&&!pendingScreenVertices.length)return;
     if(!window.confirm("Clear all classroom drawings?"))return;
-    snapshot();cancelHold();setLineMenu(null);setNameTask(null);setMarks([]);setStrokes([]);setTexts([]);setJoinFrom(null);setPending(null);setPendingScreen(null);setPendingVertices([]);setPendingScreenVertices([]);setDrawing(null);setEdit(null);
+    snapshot();cancelHold();setCirclePending(null);setLineMenu(null);setNameTask(null);setMarks([]);setStrokes([]);setTexts([]);setJoinFrom(null);setPending(null);setPendingScreen(null);setPendingVertices([]);setPendingScreenVertices([]);setDrawing(null);setEdit(null);
     setInfo("Teacher drawings cleared; the original astronomical circles remain.");
   };
 
   const captureProject=():ProjectData=>({visible,zenith,nadir,directions,seasons,showSphere,showNames,
-    view,shape,placement,color,width,marks,strokes,texts});
+    view,shape,placement,color,width,circleRadius,marks,strokes,texts});
   const applyProject=(data:ProjectData)=>{
     setVisible(data.visible);setZenith(data.zenith);setNadir(data.nadir);setDirections(data.directions);
     setSeasons(data.seasons);setShowSphere(data.showSphere);setShowNames(data.showNames);
     setView(data.view);setShape(data.shape);setPlacement(data.placement);
-    setColor(data.color);setHexDraft(data.color);setWidth(data.width);
+    setColor(data.color);setHexDraft(data.color);setWidth(data.width);setCircleRadius(data.circleRadius??0.32);setCirclePending(null);
     cancelHold();setLineMenu(null);setEdit(null);
     setNameTask(null);setNameDraft("");setSelectedLineKey("");
     setMarks(data.marks);setStrokes(data.strokes);setTexts(data.texts);
@@ -1366,7 +1391,7 @@ export function ClassroomApp(){
     setMarks([]);setStrokes([]);setTexts([]);setHistory([]);setFuture([]);
     setVisible(DEFAULT_VISIBLE);setSeasons(SEASONS.map(x=>x.longitude));
     setZenith(true);setNadir(true);setDirections(true);setShowSphere(true);setShowNames(true);
-    setShape(true);setPlacement("inside");setView("outside");
+    setShape(true);setPlacement("inside");setView("outside");setCircleRadius(0.32);setCirclePending(null);
     setCmd(old=>({number:old.number+1,dir:[0,0,1]}));
     chooseTool("orbit");setActiveProjectId(null);setSelectedProjectId("");
     setProjectName("Untitled Classroom");setInfo("New classroom project ready.");
@@ -1711,7 +1736,7 @@ export function ClassroomApp(){
       <div className="classroom-actions">
         <button onClick={undo} disabled={!edit&&!pending&&!pendingScreen&&!pendingVertices.length&&!pendingScreenVertices.length&&!history.length}><Undo2 size={15}/> Undo</button>
         <button onClick={clear} disabled={!pending&&!pendingScreen&&!pendingVertices.length&&!pendingScreenVertices.length&&marks.length===0&&strokes.length===0&&texts.length===0}><Eraser size={15}/> Clear</button>
-        <button onClick={()=>{cancelHold();setLineMenu(null);setNameTask(null);setSelectedLineKey("");setNameDraft("");setMarks([]);setStrokes([]);setTexts([]);setJoinFrom(null);setHistory([]);setFuture([]);setCompassVisible(false);setPending(null);setPendingScreen(null);setPendingVertices([]);setPendingScreenVertices([]);setEdit(null);setShowSphere(true);setShowNames(true);setRulerVisible(false);setProtractorVisible(false);setVisible(DEFAULT_VISIBLE);setSeasons(SEASONS.map(s=>s.longitude));setZenith(true);setNadir(true);setDirections(true);setView("outside");setCmd(old=>({number:old.number+1,dir:[0,0,1]}));setShape(true);chooseTool("orbit");}}><RotateCcw size={15}/> Reset</button>
+        <button onClick={()=>{cancelHold();setLineMenu(null);setCirclePending(null);setCircleRadius(0.32);setNameTask(null);setSelectedLineKey("");setNameDraft("");setMarks([]);setStrokes([]);setTexts([]);setJoinFrom(null);setHistory([]);setFuture([]);setCompassVisible(false);setPending(null);setPendingScreen(null);setPendingVertices([]);setPendingScreenVertices([]);setEdit(null);setShowSphere(true);setShowNames(true);setRulerVisible(false);setProtractorVisible(false);setVisible(DEFAULT_VISIBLE);setSeasons(SEASONS.map(s=>s.longitude));setZenith(true);setNadir(true);setDirections(true);setView("outside");setCmd(old=>({number:old.number+1,dir:[0,0,1]}));setShape(true);chooseTool("orbit");}}><RotateCcw size={15}/> Reset</button>
       </div>
     </aside>
     {edit&&!nameTask&&<div className="classroom-endpoint-banner" role="status">
