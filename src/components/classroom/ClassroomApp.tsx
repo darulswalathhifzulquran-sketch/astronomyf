@@ -1463,6 +1463,8 @@ export function ClassroomApp(){
       <ToolButton active={tool==="eraser"} onClick={()=>chooseTool(tool==="eraser"?"orbit":"eraser")} label="Eraser"><Eraser size={22}/>Eraser</ToolButton>
       <ToolButton active={tool==="orbit"} onClick={()=>chooseTool("orbit")} label="Select and rotate sphere"><MousePointer2 size={22}/>Select</ToolButton>
       <ToolButton active={tool==="line"} onClick={()=>chooseTool(tool==="line"?"orbit":"line")} label="Straight line"><Slash size={22}/>Line</ToolButton>
+      <ToolButton active={tool==="circle"} onClick={()=>chooseTool(tool==="circle"?"orbit":"circle")}
+        label="Draw a free 3D circle outside the sphere"><CircleIcon size={22}/>Circle</ToolButton>
       <ToolButton active={tool==="join"} onClick={()=>chooseTool(tool==="join"?"orbit":"join")} label="Join anywhere along any lines or circles"><Link2 size={22}/>Join</ToolButton>
       <button type="button" className={"classroom-toolbar-icon"+(hasCenter?" is-active":"")}
         onClick={toggleCenter} aria-pressed={hasCenter} title="Add or remove center horizontal and vertical 3D lines">
@@ -1631,6 +1633,25 @@ export function ClassroomApp(){
             onClick={()=>{snapshot();setTexts(old=>old.filter(x=>x.id!==label.id));}}><Trash2 size={15}/></button>
         </div>)}
       </div>
+      <div className="classroom-tool-section classroom-free-circle-section">
+        <div className="classroom-section-title"><CircleIcon size={15}/> Free 3D Circle</div>
+        <button className={"classroom-feature-action"+(tool==="circle"?" on":"")}
+          type="button" onClick={()=>chooseTool(tool==="circle"?"orbit":"circle")}>
+          <CircleIcon size={16}/> {tool==="circle"?"Circle tool active · Tap anywhere":"Select Circle Tool"}
+        </button>
+        <label className="classroom-project-label">
+          Circle radius · {circleRadius.toFixed(2)} sphere units
+          <input type="range" min="0.12" max="0.48" step="0.01"
+            value={circleRadius} onChange={e=>setCircleRadius(Number(e.target.value))}
+            aria-label="Size of new free 3D circles"/>
+        </label>
+        <p className="classroom-hint">
+          Tap anywhere on the canvas (including outside the globe).
+          Then select Horizontal (level plane) or Vertical (upright plane).
+          The complete 3D circle stays outside the globe, remains editable,
+          and can be named, joined, saved or deleted like other teacher drawings.
+        </p>
+      </div>
       <div className="classroom-tool-section classroom-join-section">
         <div className="classroom-section-title"><Link2 size={15}/> Join line to line</div>
         <button className={"classroom-feature-action"+(tool==="join"?" on":"")} type="button"
@@ -1746,6 +1767,31 @@ export function ClassroomApp(){
       <button type="button" onClick={()=>{setEdit(null);setInfo("Endpoint editing canceled.");}}>
         <X size={15}/> Cancel
       </button>
+    </div>}
+    {circlePending&&<div className="classroom-circle-choice-backdrop">
+      <div className="classroom-circle-choice" role="dialog" aria-modal="true"
+        aria-labelledby="classroom-circle-choice-title"
+        onKeyDown={e=>{if(e.key==="Escape"){e.preventDefault();setCirclePending(null);}}}>
+        <span className="classroom-circle-choice-kicker">NEW 3D CIRCLE</span>
+        <h2 id="classroom-circle-choice-title">Circle orientation</h2>
+        <p>Choose how the circle should stand in 3D space. Its position is already selected outside the sphere.</p>
+        <div className="classroom-circle-orientations">
+          <button type="button" autoFocus onClick={()=>finishFreeCircle("horizontal")}>
+            <CircleIcon size={25}/><strong>Horizontal</strong><small>Level / flat circle</small>
+          </button>
+          <button type="button" onClick={()=>finishFreeCircle("vertical")}>
+            <CircleIcon size={25}/><strong>Vertical</strong><small>Upright circle</small>
+          </button>
+        </div>
+        <label className="classroom-circle-radius-label">Radius · {circleRadius.toFixed(2)}
+          <input type="range" min="0.12" max="0.48" step="0.01"
+            value={circleRadius} onChange={e=>setCircleRadius(Number(e.target.value))}/>
+        </label>
+        <button type="button" className="classroom-circle-choice-cancel"
+          onClick={()=>{setCirclePending(null);setInfo("Circle creation canceled.");}}>
+          <X size={16}/> Cancel
+        </button>
+      </div>
     </div>}
     {lineMenu&&contextualLine&&<div className="classroom-line-menu-backdrop"
       onClick={()=>setLineMenu(null)}>
