@@ -255,16 +255,28 @@ const LABEL_TARGETS:XY[]=[
   [-0.49,-0.26], [0.51,-0.24], [-0.20,-0.54], [0.22,-0.51],
   [0.00,0.73], [0.02,-0.72],
 ];
+// Reference tags already occupy these positions. Keep great-circle names
+// clear of East/West, north/south, zenith/nadir and equinox markers instead
+// of letting the ecliptic name overlap the West label (reported screenshot).
+const LABEL_RESERVED_POINTS=[
+  V(-1.16,0,0),V(1.16,0,0),V(0,0,-1.16),V(0,0,1.16),
+  V(0,1.18,0),V(0,-1.18,0),
+  V(-1.12,0.22,0),V(1.12,0.22,0),
+];
 function CircleName({layer,lines,index,view}:{
   layer:LayerDef;lines:THREE.Vector3[][];index:number;view:View;
 }){
   const group=useRef<THREE.Group>(null);
   const element=useRef<HTMLDivElement>(null);
   const sample=useMemo(()=>new THREE.Vector3(),[]);
+  const projectedReserved=useMemo(()=>
+    LABEL_RESERVED_POINTS.map(()=>new THREE.Vector3()),[]);
   useFrame(({camera})=>{
     if(!group.current||!element.current)return;
     // Demand-driven frames can be sparse; always update the label when camera moves.
     const [targetX,targetY]=LABEL_TARGETS[index]??[0,0];
+    for(let i=0;i<LABEL_RESERVED_POINTS.length;i++)
+      projectedReserved[i]!.copy(LABEL_RESERVED_POINTS[i]!).project(camera);
     let bestPoint:THREE.Vector3|null=null;
     let bestScore=Number.POSITIVE_INFINITY;
     for(const pts of lines){
@@ -273,7 +285,12 @@ function CircleName({layer,lines,index,view}:{
         if(view==="outside"&&point.dot(camera.position)<0.18)continue;
         sample.copy(point).multiplyScalar(view==="inside"?0.978:1.055).project(camera);
         if(sample.z<-1||sample.z>1||Math.abs(sample.x)>0.97||Math.abs(sample.y)>0.94)continue;
-        const score=(sample.x-targetX)**2+(sample.y-targetY)**2;
+        let score=(sample.x-targetX)**2+(sample.y-targetY)**2;
+        for(const reserved of projectedReserved){
+          if(reserved.z<-1||reserved.z>1)continue;
+          const dx=Math.abs(sample.x-reserved.x),dy=Math.abs(sample.y-reserved.y);
+          if(dx<0.28&&dy<0.17)score+=2;
+        }
         if(score<bestScore){bestScore=score;bestPoint=point;}
       }
     }
