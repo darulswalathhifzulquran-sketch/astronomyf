@@ -4,7 +4,7 @@ import { Html, Line, OrbitControls } from "@react-three/drei";
 import { Link } from "@tanstack/react-router";
 import * as THREE from "three";
 import type { OrbitControls as OrbitImpl } from "three-stdlib";
-import { ArrowLeft, Check, Compass, Eraser, Eye, EyeOff, Maximize2, MousePointer2, Palette, PenLine, RotateCcw, Ruler, Slash, Undo2, X, Shapes, Triangle, DraftingCompass, Redo2, Settings2, Gauge, Save, FolderOpen, FilePlus2, FileDown, FileUp, Link2, Type, Trash2, Pencil, Crosshair, Circle as CircleIcon } from "lucide-react";
+import { ArrowLeft, Check, Compass, Eraser, Eye, EyeOff, Maximize2, MousePointer2, Palette, PenLine, RotateCcw, Ruler, Slash, Undo2, X, Shapes, Triangle, DraftingCompass, Redo2, Settings2, Gauge, Save, FolderOpen, FilePlus2, FileDown, FileUp, Link2, Type, Trash2, Pencil, Crosshair, Circle as CircleIcon, LockKeyhole, LockKeyholeOpen, Focus } from "lucide-react";
 import { LAYERS, type LayerDef } from "@/data/layers";
 import { buildLayer } from "@/lib/astronomy/layerGeometry";
 import { computeSky, alignEquinoxesEastWest } from "@/lib/astronomy/sky";
@@ -17,6 +17,7 @@ import { newProjectId, readProjects, writeProjects, type SavedProject } from "./
 import { centerAxisPaths, interpolate2, interpolate3, nearestProjectedSegment, perspectiveCorrectRatio } from "./joinGeometry";
 import { pickDrawnLine, pressHasMoved, type DrawnLineCandidate, type LinePick } from "./lineInteraction";
 import { sphericalRoundPoints, roundLabelAnchor, type CircleOrientation } from "./freeCircleGeometry";
+import {equatorCameraFrame, classroomLockPermissions} from "./classroomCameraLocks";
 import "./Classroom.css";
 import "./ClassroomEnhancements.css";
 
@@ -33,7 +34,7 @@ type JoinEndpoint = {id:string;type:"mark";position:Vec} | {id:string;type:"stro
 type GeometryEntry = {layer:LayerDef;lines:THREE.Vector3[][];label:THREE.Vector3|undefined};
 type ProjectData = {
   visible:string[]; zenith:boolean; nadir:boolean; directions:boolean; seasons:number[];
-  showSphere:boolean; showNames:boolean; view:View; shape:boolean; placement:Place; circleRadius?:number;
+  showSphere:boolean; showNames:boolean; view:View; shape:boolean; placement:Place; circleRadius?:number; equatorLock?:boolean;
   color:string; width:number; marks:Mark[]; strokes:Stroke[]; texts:TextAnnotation[];
 };
 function validProjectData(value:unknown):value is ProjectData {
@@ -47,6 +48,7 @@ function validProjectData(value:unknown):value is ProjectData {
     typeof p.color==="string"&&/^#[0-9a-fA-F]{6}$/.test(p.color)&&
     typeof p.width==="number"&&p.width>=1&&p.width<=9&&
     (p.circleRadius===undefined||(typeof p.circleRadius==="number"&&p.circleRadius>=0.12&&p.circleRadius<=0.48))&&
+    (p.equatorLock===undefined||typeof p.equatorLock==="boolean")&&
     Array.isArray(p.marks)&&p.marks.length<1000&&p.marks.every(m=>!!m&&typeof m.id==="string"&&
       typeof m.color==="string"&&/^#[0-9a-fA-F]{6}$/.test(m.color)&&
       typeof m.width==="number"&&m.width>=1&&m.width<=9&&
@@ -314,11 +316,23 @@ const ClassroomGeometryLayer=memo(function ClassroomGeometryLayer({
         ar={layer.ar} en={layer.en} color={layer.color} view={view} showSphere={showSphere}/>)}
   </group>;
 });
-function ClassroomCamera({view,cmd,enabled}:{view:View;cmd:CameraCmd;enabled:boolean}){
-  const {camera}=useThree();
+function ClassroomCamera({view,cmd,enabled,equatorLock,pole}:{
+  view:View;cmd:CameraCmd;enabled:boolean;equatorLock:boolean;pole:THREE.Vector3;
+}){
+  const {camera,size}=useThree();
   const controls=useRef<OrbitImpl>(null);
+  const equatorWasActive=useRef(false);
+  // Standard navigation commands continue to work after Equator Lock is off.
+  // Disabling Equator Lock deliberately keeps its last view until the teacher
+  // moves the camera rather than unexpectedly jumping to a cardinal preset.
   useEffect(()=>{
+    if(equatorLock)return;
+    if(equatorWasActive.current){
+      equatorWasActive.current=false;
+      return;
+    }
     const d=v(cmd.dir);
+    camera.up.set(0,1,0);
     camera.position.copy(d.multiplyScalar(view==="inside"?-0.09:3.25));
     const perspective=camera as THREE.PerspectiveCamera;
     perspective.fov=view==="inside"?94:45;
@@ -326,13 +340,27 @@ function ClassroomCamera({view,cmd,enabled}:{view:View;cmd:CameraCmd;enabled:boo
     perspective.updateProjectionMatrix();
     controls.current?.target.set(0,0,0);
     controls.current?.update();
-  },[view,cmd,camera]);
+  },[view,cmd,camera,equatorLock]);
+  useEffect(()=>{
+    if(!equatorLock)return;
+    equatorWasActive.current=true;
+    const perspective=camera as THREE.PerspectiveCamera;
+    perspective.fov=45;
+    perspective.near=0.002;
+    perspective.updateProjectionMatrix();
+    const frame=equatorCameraFrame(pole,size.width/Math.max(1,size.height),perspective.fov);
+    camera.position.copy(frame.position);
+    camera.up.copy(frame.up);
+    camera.lookAt(frame.target);
+    controls.current?.target.set(0,0,0);
+    controls.current?.update();
+  },[camera,equatorLock,pole,size.width,size.height]);
   return <OrbitControls ref={controls as never} makeDefault enabled={enabled} enablePan={false}
     enableDamping dampingFactor={0.07} rotateSpeed={0.83} zoomSpeed={0.85}
     minPolarAngle={0.0001} maxPolarAngle={Math.PI-0.0001}
     minAzimuthAngle={-Infinity} maxAzimuthAngle={Infinity}
-    minDistance={view==="inside"?0.002:1.3}
-    maxDistance={view==="inside"?0.992:11}/>;
+    minDistance={view==="inside"&&!equatorLock?0.002:1.3}
+    maxDistance={view==="inside"&&!equatorLock?0.992:11}/>;
 }
 function MarkLine({mark,view,showSphere,edit}:{mark:Mark;view:View;showSphere:boolean;edit:Edit|null}){
   if(mark.points.length<2)return null;
@@ -381,17 +409,17 @@ function MarkLine({mark,view,showSphere,edit}:{mark:Mark;view:View;showSphere:bo
     })}
   </group>;
 }
-function Sphere({geometry,sky,lite,zenith,nadir,directions,seasons,marks,texts,pending,tool,color,view,cmd,showSphere,showNames,edit,draft}:{
+function Sphere({geometry,sky,lite,zenith,nadir,directions,seasons,marks,texts,pending,tool,color,view,cmd,showSphere,showNames,edit,draft,equatorLock,canOrbit}:{
  geometry:GeometryEntry[];sky:ReturnType<typeof computeSky>;lite:boolean;
  zenith:boolean;nadir:boolean;directions:boolean;seasons:number[];
  marks:Mark[];texts:TextAnnotation[];pending:Vec|null;tool:Tool;color:string;view:View;cmd:CameraCmd;showSphere:boolean;showNames:boolean;
- edit:Edit|null;draft:Vec[];
+ edit:Edit|null;draft:Vec[];equatorLock:boolean;canOrbit:boolean;
 }){
   // All tool positions are resolved once from stage-relative pointer coordinates.
   // The invisible sphere is visual-only here; stage handles click raycasting.
   return <>
     <ambientLight intensity={0.9}/>
-    <ClassroomCamera view={view} cmd={cmd} enabled={tool==="orbit"&&!edit}/>
+    <ClassroomCamera view={view} cmd={cmd} enabled={canOrbit} equatorLock={equatorLock} pole={sky.P}/>
     {showSphere&&view==="outside"&&<mesh renderOrder={-1} raycast={()=>null}>
       <sphereGeometry args={[0.997,72,56]}/><meshBasicMaterial colorWrite={false} depthWrite/>
     </mesh>}
@@ -458,6 +486,9 @@ export function ClassroomApp(){
   const [shape,setShape]=useState(true);
   const [view,setView]=useState<View>("outside");
   const [cmd,setCmd]=useState<CameraCmd>({number:0,dir:[0,0,1]});
+  const [equatorLock,setEquatorLock]=useState(false);
+  const [fullLock,setFullLock]=useState(false);
+  const permissions=classroomLockPermissions(equatorLock,fullLock,tool,Boolean(edit));
   const [placement,setPlacement]=useState<Place>("inside");
   const [color,setColor]=useState("#51a1ff");
   const [hexDraft,setHexDraft]=useState("#51a1ff");
