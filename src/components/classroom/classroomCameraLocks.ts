@@ -31,8 +31,55 @@ export function equatorCameraFrame(
   };
 }
 
+/** Keep the full celestial equator centred and in frame WHILE the teacher
+ * drags/zooms the sphere. The eye follows an orbit close enough to the
+ * equatorial pole that the full ring never collapses to an edge-on line.
+ *
+ * This retains the user's orbital azimuth and requested zoom whenever safe,
+ * only gently limiting the viewing latitude and too-close camera distance.
+ * OrbitControls.target stays at the sphere centre and remains interactive.
+ */
+export function followEquatorCamera(
+  requested: THREE.Vector3,
+  pole: THREE.Vector3,
+  aspect = 1,
+  fovDegrees = 45,
+  maxTiltDegrees = 52,
+): THREE.Vector3 {
+  const axis=pole.clone().normalize();
+  if(!Number.isFinite(axis.lengthSq())||axis.lengthSq()<0.95)
+    throw new Error("Equator tracking requires a valid celestial pole");
+  const direction=requested.clone();
+  if(!Number.isFinite(direction.lengthSq())||direction.lengthSq()<1e-8)
+    return equatorCameraFrame(pole,aspect,fovDegrees).position;
+
+  const requestedDistance=direction.length();
+  direction.normalize();
+  const maxTilt=THREE.MathUtils.degToRad(maxTiltDegrees);
+  const dot=THREE.MathUtils.clamp(direction.dot(axis),-1,1);
+  const limited=dot<Math.cos(maxTilt);
+  if(limited){
+    const tangent=direction.addScaledVector(axis,-dot);
+    if(tangent.lengthSq()<1e-10){
+      // From exactly the opposite pole, the azimuth is undefined.
+      tangent.copy(equatorCameraFrame(axis,aspect,fovDegrees).up);
+    }
+    tangent.normalize();
+    direction.copy(axis).multiplyScalar(Math.cos(maxTilt))
+      .addScaledVector(tangent,Math.sin(maxTilt)).normalize();
+  }
+  // Conservative perspective bound: for any unit-sphere point, the nearest
+  // possible depth is distance-1. Leave 20% screen margin even at max tilt.
+  const vfov=Math.max(10,Math.min(150,fovDegrees))*Math.PI/180;
+  const tanHalf=Math.tan(vfov/2);
+  const ratio=Math.max(0.2,Math.min(5,aspect));
+  const minDistance=1+1.2/Math.min(tanHalf,tanHalf*ratio);
+  return direction.multiplyScalar(Math.max(requestedDistance,minDistance));
+}
+
 /** A full lock blocks all canvas/editor/sidebar controls, not only rotation.
- * Equator lock alone blocks orbit rotation while leaving drawing enabled.
+ * Equator tracking keeps orbit movement enabled in Select mode and readjusts
+ * its camera on change. Only Full Lock freezes movement and editing.
  */
 export function classroomLockPermissions(
   equatorLocked:boolean,
@@ -43,7 +90,7 @@ export function classroomLockPermissions(
   return {
     canInteract:!fullLocked,
     canDraw:!fullLocked,
-    canOrbit:!fullLocked&&!equatorLocked&&selectedTool==="orbit"&&!editingEndpoint,
+    canOrbit:!fullLocked&&selectedTool==="orbit"&&!editingEndpoint,
     canChangeCamera:!fullLocked&&!equatorLocked,
   };
 }
