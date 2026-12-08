@@ -581,3 +581,122 @@
   .classroom-root.classroom-v2 .classroom-circle-orientations button{min-height:106px;}
   .classroom-root.classroom-v2 .classroom-circle-orientations button:active{background:#deefff;}
 }
+
+
+/* Equator-centred teaching camera and reversible, truly read-only Full Lock. */
+.classroom-root.classroom-v2 .classroom-header-full-lock {
+  flex:0 0 auto;
+  min-height:39px;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:7px;
+  padding:8px 12px;
+  border:1px solid #b8cbe0;
+  border-radius:11px;
+  background:#eef5fc;
+  color:#2f536f;
+  font-size:11px;
+  font-weight:800;
+  white-space:nowrap;
+  cursor:pointer;
+}
+.classroom-root.classroom-v2 .classroom-header-full-lock:hover,
+.classroom-root.classroom-v2 .classroom-header-full-lock:focus-visible {
+  border-color:#5c96c2;
+}
+.classroom-root.classroom-v2 .classroom-header-full-lock.active {
+  background:#fff2d9;
+  color:#68441b;
+  border-color:#d5b66a;
+}
+.classroom-root.classroom-v2 .classroom-header-equator-status {
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  color:#267b82;
+  font-weight:800;
+  letter-spacing:.045em;
+  font-size:9px;
+  white-space:nowrap;
+}
+.classroom-root.classroom-v2 .classroom-equator-lock {
+  width:100%;
+  min-height:65px;
+  display:flex;
+  align-items:center;
+  gap:11px;
+  padding:11px 12px;
+  margin-bottom:10px;
+  color:#315873;
+  border:1px solid #aebfce;
+  border-radius:12px;
+  background:#edf4f9;
+  cursor:pointer;
+  text-align:left;
+}
+.classroom-root.classroom-v2 .classroom-equator-lock.on {
+  color:#15545c;
+  border-color:#76b7bc;
+  background:#e5f6f4;
+}
+.classroom-root.classroom-v2 .classroom-equator-lock > svg { flex:0 0 auto; }
+.classroom-root.classroom-v2 .classroom-equator-lock > span:nth-of-type(1) {
+  display:flex;
+  min-width:0;
+  flex:1;
+  flex-direction:column;
+  gap:4px;
+}
+.classroom-root.classroom-v2 .classroom-equator-lock strong {
+  font-size:12px;
+  font-weight:800;
+  line-height:1.2;
+}
+.classroom-root.classroom-v2 .classroom-equator-lock small {
+  font-size:10px;
+  line-height:1.45;
+  color:#587a86;
+}
+.classroom-root.classroom-v2 .classroom-equator-lock-state {
+  font-size:10px;
+  font-weight:800;
+  letter-spacing:.05em;
+}
+.classroom-root.classroom-v2 .classroom-view-section .classroom-direction-buttons button:disabled,
+.classroom-root.classroom-v2 .classroom-view-section .classroom-segmented button:disabled {
+  cursor:not-allowed;
+  opacity:.42;
+}
+.classroom-root.classroom-v2[data-full-lock="true"] .classroom-stage,
+.classroom-root.classroom-v2[data-full-lock="true"] .classroom-floating-toolbar,
+.classroom-root.classroom-v2[data-full-lock="true"] .classroom-layers,
+.classroom-root.classroom-v2[data-full-lock="true"] .classroom-tools {
+  pointer-events:none !important;
+}
+.classroom-root.classroom-v2[data-full-lock="true"] .classroom-header-full-lock{
+  pointer-events:auto !important;
+}
+@media (max-width: 900px) {
+  .classroom-root.classroom-v2 .classroom-header-equator-status{display:none;}
+}
+@media (max-width: 760px) {
+  .classroom-root.classroom-v2 .classroom-top{
+    gap:5px;
+  }
+  .classroom-root.classroom-v2 .classroom-header-full-lock{
+    width:37px;
+    min-width:37px;
+    height:37px;
+    min-height:37px;
+    padding:7px;
+  }
+  .classroom-root.classroom-v2 .classroom-header-full-lock span{display:none;}
+  .classroom-root.classroom-v2 .classroom-mobile-tabs{gap:1px;}
+  .classroom-root.classroom-v2 .classroom-mobile-tabs button{padding:6px;}
+}
+@media (max-width: 390px) {
+  .classroom-root.classroom-v2 .classroom-top {padding:6px;}
+  .classroom-root.classroom-v2 .classroom-title .classroom-kicker{display:none;}
+  .classroom-root.classroom-v2 .classroom-heading{font-size:11px;}
+}

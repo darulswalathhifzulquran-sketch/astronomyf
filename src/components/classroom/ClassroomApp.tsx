@@ -4,7 +4,7 @@ import { Html, Line, OrbitControls } from "@react-three/drei";
 import { Link } from "@tanstack/react-router";
 import * as THREE from "three";
 import type { OrbitControls as OrbitImpl } from "three-stdlib";
-import { ArrowLeft, Check, Compass, Eraser, Eye, EyeOff, Maximize2, MousePointer2, Palette, PenLine, RotateCcw, Ruler, Slash, Undo2, X, Shapes, Triangle, DraftingCompass, Redo2, Settings2, Gauge, Save, FolderOpen, FilePlus2, FileDown, FileUp, Link2, Type, Trash2, Pencil, Crosshair, Circle as CircleIcon } from "lucide-react";
+import { ArrowLeft, Check, Compass, Eraser, Eye, EyeOff, Maximize2, MousePointer2, Palette, PenLine, RotateCcw, Ruler, Slash, Undo2, X, Shapes, Triangle, DraftingCompass, Redo2, Settings2, Gauge, Save, FolderOpen, FilePlus2, FileDown, FileUp, Link2, Type, Trash2, Pencil, Crosshair, Circle as CircleIcon, LockKeyhole, LockKeyholeOpen, Focus } from "lucide-react";
 import { LAYERS, type LayerDef } from "@/data/layers";
 import { buildLayer } from "@/lib/astronomy/layerGeometry";
 import { computeSky, alignEquinoxesEastWest } from "@/lib/astronomy/sky";
@@ -17,6 +17,7 @@ import { newProjectId, readProjects, writeProjects, type SavedProject } from "./
 import { centerAxisPaths, interpolate2, interpolate3, nearestProjectedSegment, perspectiveCorrectRatio } from "./joinGeometry";
 import { pickDrawnLine, pressHasMoved, type DrawnLineCandidate, type LinePick } from "./lineInteraction";
 import { sphericalRoundPoints, roundLabelAnchor, type CircleOrientation } from "./freeCircleGeometry";
+import {equatorCameraFrame, classroomLockPermissions} from "./classroomCameraLocks";
 import "./Classroom.css";
 import "./ClassroomEnhancements.css";
 
@@ -33,7 +34,7 @@ type JoinEndpoint = {id:string;type:"mark";position:Vec} | {id:string;type:"stro
 type GeometryEntry = {layer:LayerDef;lines:THREE.Vector3[][];label:THREE.Vector3|undefined};
 type ProjectData = {
   visible:string[]; zenith:boolean; nadir:boolean; directions:boolean; seasons:number[];
-  showSphere:boolean; showNames:boolean; view:View; shape:boolean; placement:Place; circleRadius?:number;
+  showSphere:boolean; showNames:boolean; view:View; shape:boolean; placement:Place; circleRadius?:number; equatorLock?:boolean;
   color:string; width:number; marks:Mark[]; strokes:Stroke[]; texts:TextAnnotation[];
 };
 function validProjectData(value:unknown):value is ProjectData {
@@ -47,6 +48,7 @@ function validProjectData(value:unknown):value is ProjectData {
     typeof p.color==="string"&&/^#[0-9a-fA-F]{6}$/.test(p.color)&&
     typeof p.width==="number"&&p.width>=1&&p.width<=9&&
     (p.circleRadius===undefined||(typeof p.circleRadius==="number"&&p.circleRadius>=0.12&&p.circleRadius<=0.48))&&
+    (p.equatorLock===undefined||typeof p.equatorLock==="boolean")&&
     Array.isArray(p.marks)&&p.marks.length<1000&&p.marks.every(m=>!!m&&typeof m.id==="string"&&
       typeof m.color==="string"&&/^#[0-9a-fA-F]{6}$/.test(m.color)&&
       typeof m.width==="number"&&m.width>=1&&m.width<=9&&
@@ -314,11 +316,23 @@ const ClassroomGeometryLayer=memo(function ClassroomGeometryLayer({
         ar={layer.ar} en={layer.en} color={layer.color} view={view} showSphere={showSphere}/>)}
   </group>;
 });
-function ClassroomCamera({view,cmd,enabled}:{view:View;cmd:CameraCmd;enabled:boolean}){
-  const {camera}=useThree();
+function ClassroomCamera({view,cmd,enabled,equatorLock,pole,frozen}:{
+  view:View;cmd:CameraCmd;enabled:boolean;equatorLock:boolean;pole:THREE.Vector3;frozen:boolean;
+}){
+  const {camera,size}=useThree();
   const controls=useRef<OrbitImpl>(null);
+  const equatorWasActive=useRef(false);
+  // Standard navigation commands continue to work after Equator Lock is off.
+  // Disabling Equator Lock deliberately keeps its last view until the teacher
+  // moves the camera rather than unexpectedly jumping to a cardinal preset.
   useEffect(()=>{
+    if(equatorLock)return;
+    if(equatorWasActive.current){
+      equatorWasActive.current=false;
+      return;
+    }
     const d=v(cmd.dir);
+    camera.up.set(0,1,0);
     camera.position.copy(d.multiplyScalar(view==="inside"?-0.09:3.25));
     const perspective=camera as THREE.PerspectiveCamera;
     perspective.fov=view==="inside"?94:45;
@@ -326,13 +340,36 @@ function ClassroomCamera({view,cmd,enabled}:{view:View;cmd:CameraCmd;enabled:boo
     perspective.updateProjectionMatrix();
     controls.current?.target.set(0,0,0);
     controls.current?.update();
-  },[view,cmd,camera]);
+  },[view,cmd,camera,equatorLock]);
+  useEffect(()=>{
+    if(!equatorLock)return;
+    equatorWasActive.current=true;
+    const perspective=camera as THREE.PerspectiveCamera;
+    perspective.fov=45;
+    perspective.near=0.002;
+    perspective.updateProjectionMatrix();
+    const frame=equatorCameraFrame(pole,size.width/Math.max(1,size.height),perspective.fov);
+    controls.current?.saveState();
+    controls.current?.reset(); // discard residual orbit damping before framing
+    camera.position.copy(frame.position);
+    camera.up.copy(frame.up);
+    camera.lookAt(frame.target);
+    controls.current?.target.set(0,0,0);
+    controls.current?.update();
+  },[camera,equatorLock,pole,size.width,size.height]);
+  useEffect(()=>{
+    if(!frozen)return;
+    // Save the current viewpoint as the temporary control home, then reset
+    // to cancel any momentum from the pointer movement before Full Lock.
+    controls.current?.saveState();
+    controls.current?.reset();
+  },[frozen]);
   return <OrbitControls ref={controls as never} makeDefault enabled={enabled} enablePan={false}
     enableDamping dampingFactor={0.07} rotateSpeed={0.83} zoomSpeed={0.85}
     minPolarAngle={0.0001} maxPolarAngle={Math.PI-0.0001}
     minAzimuthAngle={-Infinity} maxAzimuthAngle={Infinity}
-    minDistance={view==="inside"?0.002:1.3}
-    maxDistance={view==="inside"?0.992:11}/>;
+    minDistance={view==="inside"&&!equatorLock?0.002:1.3}
+    maxDistance={view==="inside"&&!equatorLock?0.992:11}/>;
 }
 function MarkLine({mark,view,showSphere,edit}:{mark:Mark;view:View;showSphere:boolean;edit:Edit|null}){
   if(mark.points.length<2)return null;
@@ -381,17 +418,17 @@ function MarkLine({mark,view,showSphere,edit}:{mark:Mark;view:View;showSphere:bo
     })}
   </group>;
 }
-function Sphere({geometry,sky,lite,zenith,nadir,directions,seasons,marks,texts,pending,tool,color,view,cmd,showSphere,showNames,edit,draft}:{
+function Sphere({geometry,sky,lite,zenith,nadir,directions,seasons,marks,texts,pending,tool,color,view,cmd,showSphere,showNames,edit,draft,equatorLock,canOrbit,fullLock}:{
  geometry:GeometryEntry[];sky:ReturnType<typeof computeSky>;lite:boolean;
  zenith:boolean;nadir:boolean;directions:boolean;seasons:number[];
  marks:Mark[];texts:TextAnnotation[];pending:Vec|null;tool:Tool;color:string;view:View;cmd:CameraCmd;showSphere:boolean;showNames:boolean;
- edit:Edit|null;draft:Vec[];
+ edit:Edit|null;draft:Vec[];equatorLock:boolean;canOrbit:boolean;fullLock:boolean;
 }){
   // All tool positions are resolved once from stage-relative pointer coordinates.
   // The invisible sphere is visual-only here; stage handles click raycasting.
   return <>
     <ambientLight intensity={0.9}/>
-    <ClassroomCamera view={view} cmd={cmd} enabled={tool==="orbit"&&!edit}/>
+    <ClassroomCamera view={view} cmd={cmd} enabled={canOrbit} equatorLock={equatorLock} pole={sky.P} frozen={fullLock}/>
     {showSphere&&view==="outside"&&<mesh renderOrder={-1} raycast={()=>null}>
       <sphereGeometry args={[0.997,72,56]}/><meshBasicMaterial colorWrite={false} depthWrite/>
     </mesh>}
@@ -458,6 +495,9 @@ export function ClassroomApp(){
   const [shape,setShape]=useState(true);
   const [view,setView]=useState<View>("outside");
   const [cmd,setCmd]=useState<CameraCmd>({number:0,dir:[0,0,1]});
+  const [equatorLock,setEquatorLock]=useState(false);
+  const [fullLock,setFullLock]=useState(false);
+
   const [placement,setPlacement]=useState<Place>("inside");
   const [color,setColor]=useState("#51a1ff");
   const [hexDraft,setHexDraft]=useState("#51a1ff");
@@ -484,6 +524,7 @@ export function ClassroomApp(){
   const stageRef=useRef<HTMLElement|null>(null);
   const [stageSize,setStageSize]=useState<XY>([1000,700]);
   const [edit,setEdit]=useState<Edit|null>(null);
+  const permissions=classroomLockPermissions(equatorLock,fullLock,tool,Boolean(edit));
   const [lineMenu,setLineMenu]=useState<LineMenu|null>(null);
   const holdRef=useRef<Hold|null>(null);
   const cancelHold=()=>{
@@ -582,7 +623,55 @@ export function ClassroomApp(){
     setInfo("Line name removed. The drawing is preserved.");
   };
 
+  const activateEquatorLock=()=>{
+    if(fullLock)return;
+    cancelHold();gesture.current=null;
+    setLineMenu(null);setCirclePending(null);setEdit(null);
+    setPending(null);setPendingScreen(null);
+    setPendingVertices([]);setPendingScreenVertices([]);
+    setDrawing(null);setHollowPenDraft([]);hollowDraftRef.current=[];
+    if(!equatorLock){
+      // The reference equator must remain visible throughout camera lock.
+      setVisible(old=>old.includes("01_equator")?old:[...old,"01_equator"]);
+      setView("outside");
+      setMobilePanel("none");
+      setEquatorLock(true);
+      setInfo("Equator Lock ON — entire equator framed, camera rotation and zoom locked. Drawing remains available.");
+    }else{
+      setEquatorLock(false);
+      setInfo("Equator Lock OFF — camera rotation and zoom available again.");
+    }
+  };
+  const toggleFullLock=()=>{
+    if(fullLock){
+      setFullLock(false);
+      setInfo(equatorLock
+        ?"Full Lock OFF — tools enabled; Equator camera lock remains ON."
+        :"Full Lock OFF — drawing, editing and camera controls enabled.");
+      return;
+    }
+    // Cancel uncommitted gestures before disabling the stage. Saved marks,
+    // line names, history and projects are never touched by Full Lock.
+    cancelHold();gesture.current=null;
+    setLineMenu(null);setCirclePending(null);setEdit(null);
+    setNameTask(null);setNameDraft("");
+    setJoinFrom(null);
+    setPending(null);setPendingScreen(null);
+    setPendingVertices([]);setPendingScreenVertices([]);
+    setDrawing(null);setHollowPenDraft([]);hollowDraftRef.current=[];
+    setMobilePanel("none");
+    setFullLock(true);
+    setInfo("FULL LOCK ON — editing, drawing, line movement and camera controls are frozen. Use Unlock in the header.");
+  };
+  // Protect the reference equator even if Hide All or a saved project changes
+  // the visibility list during an active Equator Lock.
+  useEffect(()=>{
+    if(equatorLock){
+      setVisible(old=>old.includes("01_equator")?old:[...old,"01_equator"]);
+    }
+  },[equatorLock,visible]);
   const chooseTool=(next:Tool)=>{
+    if(fullLock)return;
     cancelHold();setLineMenu(null);setCirclePending(null);
     setTool(next);setPending(null);setPendingScreen(null);setPendingVertices([]);setPendingScreenVertices([]);setDrawing(null);setHollowPenDraft([]);hollowDraftRef.current=[];setEdit(null);setJoinFrom(null);
     setInfo(next==="orbit"?"Drag vertically N–S or horizontally E–W; scroll/pinch to zoom.":
@@ -1014,6 +1103,7 @@ export function ClassroomApp(){
       :"Full vertical meridian-like round drawn on the sphere through the tapped position. Name it or skip.");
   };
   const screenDown=(e:ReactPointerEvent<HTMLElement>)=>{
+    if(fullLock)return;
     if((e.target as Element).closest(".classroom-instrument"))return;
     if(!e.isPrimary){
       cancelHold();gesture.current=null;return;
@@ -1069,6 +1159,7 @@ export function ClassroomApp(){
     if(kind==="erase")setEraserCursor(normalizedFromPixel(p));
   };
   const screenMove=(e:ReactPointerEvent<HTMLElement>)=>{
+    if(fullLock)return;
     const p=pixelFromClient(e.clientX,e.clientY);
     const holding=holdRef.current;
     if(holding&&holding.pointer===e.pointerId){
@@ -1140,6 +1231,7 @@ export function ClassroomApp(){
     }
   };
   const screenUp=(e:ReactPointerEvent<HTMLElement>)=>{
+    if(fullLock)return;
     const holding=holdRef.current;
     if(holding&&holding.pointer===e.pointerId){
       const dragged=holding.dragged;
@@ -1217,6 +1309,7 @@ export function ClassroomApp(){
     }
   };
   const screenDoubleClick=(e:ReactMouseEvent<HTMLElement>)=>{
+    if(fullLock)return;
     // Select mode prevents double clicks from creating or erasing drawings.
     if(tool!=="orbit"||nameTask||lineMenu)return;
     const pixel=pixelFromClient(e.clientX,e.clientY);
@@ -1226,6 +1319,7 @@ export function ClassroomApp(){
     openLineActions(selection,pixel);
   };
   const screenContextMenu=(e:ReactMouseEvent<HTMLElement>)=>{
+    if(fullLock)return;
     if(tool!=="orbit")return;
     // Prevent Android's native press-selection menu from covering our own.
     e.preventDefault();
@@ -1322,11 +1416,13 @@ export function ClassroomApp(){
   };
 
   const captureProject=():ProjectData=>({visible,zenith,nadir,directions,seasons,showSphere,showNames,
-    view,shape,placement,color,width,marks,strokes,texts});
+    view,shape,placement,color,width,marks,strokes,texts,equatorLock});
   const applyProject=(data:ProjectData)=>{
     setVisible(data.visible);setZenith(data.zenith);setNadir(data.nadir);setDirections(data.directions);
     setSeasons(data.seasons);setShowSphere(data.showSphere);setShowNames(data.showNames);
-    setView(data.view);setShape(data.shape);setPlacement(data.placement);
+    setEquatorLock(Boolean(data.equatorLock));
+    setView(data.equatorLock?"outside":data.view);
+    setShape(data.shape);setPlacement(data.placement);
     setColor(data.color);setHexDraft(data.color);setWidth(data.width);setCirclePending(null);
     cancelHold();setLineMenu(null);setEdit(null);
     setNameTask(null);setNameDraft("");setSelectedLineKey("");
@@ -1406,7 +1502,7 @@ export function ClassroomApp(){
     setMarks([]);setStrokes([]);setTexts([]);setHistory([]);setFuture([]);
     setVisible(DEFAULT_VISIBLE);setSeasons(SEASONS.map(x=>x.longitude));
     setZenith(true);setNadir(true);setDirections(true);setShowSphere(true);setShowNames(true);
-    setShape(true);setPlacement("inside");setView("outside");setCirclePending(null);
+    setShape(true);setPlacement("inside");setView("outside");setCirclePending(null);setEquatorLock(false);
     setCmd(old=>({number:old.number+1,dir:[0,0,1]}));
     chooseTool("orbit");setActiveProjectId(null);setSelectedProjectId("");
     setProjectName("Untitled Classroom");setInfo("New classroom project ready.");
@@ -1415,18 +1511,29 @@ export function ClassroomApp(){
     ?[joinFrom.position[0]*stageSize[0],joinFrom.position[1]*stageSize[1]] as XY
     :cameraRef.current?projectPoint(joinFrom.position,cameraRef.current,stageSize[0],stageSize[1]):null):null;
 
-  return <main className="classroom-root classroom-v2" data-panel={mobilePanel} data-view={view} data-shell={showSphere?"shown":"hidden"}>
+  return <main className="classroom-root classroom-v2"
+    data-panel={mobilePanel} data-view={view}
+    data-shell={showSphere?"shown":"hidden"}
+    data-full-lock={fullLock?"true":"false"} data-equator-lock={equatorLock?"true":"false"}>
     <header className="classroom-top classroom-glass">
       <Link to="/" className="classroom-back" aria-label="Back to Observatory"><ArrowLeft size={18}/></Link>
       <div className="classroom-title"><span className="classroom-kicker">TASHRIHUL AFLAK · TEACHING STUDIO</span>
         <span className="classroom-heading">Celestial Whiteboard</span></div>
       <div className="classroom-mobile-tabs">
-        <button className={mobilePanel==="layers"?"selected":""} onClick={()=>setMobilePanel(current=>current==="layers"?"none":"layers")} aria-expanded={mobilePanel==="layers"}>Circles</button>
-        <button className={mobilePanel==="tools"?"selected":""} onClick={()=>setMobilePanel(current=>current==="tools"?"none":"tools")} aria-expanded={mobilePanel==="tools"}>Tools</button>
+        <button disabled={fullLock} className={mobilePanel==="layers"?"selected":""} onClick={()=>setMobilePanel(current=>current==="layers"?"none":"layers")} aria-expanded={mobilePanel==="layers"}>Circles</button>
+        <button disabled={fullLock} className={mobilePanel==="tools"?"selected":""} onClick={()=>setMobilePanel(current=>current==="tools"?"none":"tools")} aria-expanded={mobilePanel==="tools"}>Tools</button>
       </div>
-      <button className="classroom-fullscreen" type="button" title="Fullscreen" onClick={()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()}><Maximize2 size={17}/></button>
+      {equatorLock&&<span className="classroom-header-equator-status" aria-label="Equator camera locked"><Focus size={13}/> EQUATOR</span>}
+      <button className={"classroom-header-full-lock"+(fullLock?" active":"")}
+        type="button" aria-pressed={fullLock} onClick={toggleFullLock}
+        aria-label={fullLock?"Unlock all Classroom controls":"Full Lock editing, movement and camera"}
+        title={fullLock?"Unlock drawing, editing and camera":"Full Lock: freeze drawing, editing, movement and camera"}>
+        {fullLock?<LockKeyholeOpen size={17}/>:<LockKeyhole size={17}/>}
+        <span>{fullLock?"Unlock":"Full Lock"}</span>
+      </button>
+      <button disabled={fullLock} className="classroom-fullscreen" type="button" title="Fullscreen" onClick={()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()}><Maximize2 size={17}/></button>
     </header>
-    <section ref={stageRef} className="classroom-stage" aria-label="Interactive celestial sphere"
+    <section ref={stageRef} className="classroom-stage" inert={fullLock} aria-label="Interactive celestial sphere"
       onPointerDownCapture={screenDown} onPointerMoveCapture={screenMove} onPointerUpCapture={screenUp}
       onPointerCancelCapture={screenCancel} onDoubleClickCapture={screenDoubleClick}
       onContextMenuCapture={screenContextMenu}
@@ -1438,7 +1545,8 @@ export function ClassroomApp(){
         <Sphere geometry={teachingGeometry} sky={classroomSky} lite={lite}
           zenith={zenith} nadir={nadir} directions={directions} seasons={seasons}
           marks={marks} texts={texts} pending={pending} tool={tool} color={color} view={view} cmd={cmd}
-          showSphere={showSphere} showNames={showNames} edit={edit} draft={hollowPenDraft}/>
+          showSphere={showSphere} showNames={showNames} edit={edit} draft={hollowPenDraft}
+          equatorLock={equatorLock} canOrbit={permissions.canOrbit} fullLock={fullLock}/>
       </Canvas>
       <svg className="classroom-ink-layer" width="100%" height="100%"
         viewBox={"0 0 "+stageSize[0]+" "+stageSize[1]} preserveAspectRatio="none"
@@ -1473,7 +1581,8 @@ export function ClassroomApp(){
       {protractorVisible&&<ClassroomInstrument type="protractor" stageSize={stageSize} onCommitAngle={addInstrumentAngle} onClose={()=>setProtractorVisible(false)}/>} 
       {compassVisible&&<ClassroomCompass stageSize={stageSize} onDraw={addCompassArc} onClose={()=>setCompassVisible(false)}/>}
     </section>
-    <nav className="classroom-floating-toolbar classroom-glass" role="toolbar" aria-label="Whiteboard drawing toolbar">
+    <nav className="classroom-floating-toolbar classroom-glass" inert={fullLock}
+      role="toolbar" aria-label="Whiteboard drawing toolbar">
       <ToolButton active={tool==="pen"} onClick={()=>chooseTool(tool==="pen"?"orbit":"pen")} label="Pen"><PenLine size={22}/>Pen</ToolButton>
       <ToolButton active={tool==="eraser"} onClick={()=>chooseTool(tool==="eraser"?"orbit":"eraser")} label="Eraser"><Eraser size={22}/>Eraser</ToolButton>
       <ToolButton active={tool==="orbit"} onClick={()=>chooseTool("orbit")} label="Select and rotate sphere"><MousePointer2 size={22}/>Select</ToolButton>
@@ -1504,7 +1613,7 @@ export function ClassroomApp(){
       <button type="button" className={"classroom-toolbar-icon"+(compassVisible?" is-active":"")}
         aria-pressed={compassVisible} aria-label="Toggle compass instrument"
         onClick={()=>setCompassVisible(v=>!v)}><Compass size={22}/><small>Compass</small></button>
-      <button type="button" className="classroom-toolbar-icon" aria-label="Toggle inside or outside view"
+      <button type="button" className="classroom-toolbar-icon" disabled={equatorLock} aria-label="Toggle inside or outside view"
         onClick={()=>{setView(v=>v==="inside"?"outside":"inside");setPending(null);}}><Eye size={22}/><small>{view==="inside"?"Inside":"Outside"}</small></button>
       {(pending||pendingScreen||joinFrom||pendingVertices.length>0||pendingScreenVertices.length>0)&&
         <button type="button" className="classroom-toolbar-icon classroom-toolbar-cancel" aria-label="Cancel current drawing"
@@ -1512,7 +1621,8 @@ export function ClassroomApp(){
           <X size={22}/><small>Cancel</small>
         </button>}
     </nav>
-    <aside className="classroom-layers classroom-glass" aria-label="Celestial circles and arcs controls">
+    <aside className="classroom-layers classroom-glass" inert={fullLock}
+      aria-label="Celestial circles and arcs controls">
       <div className="classroom-panel-head"><div><span className="classroom-overline">GEOMETRY</span><h2 dir="rtl">الدَّوَائِرُ الْعِظَامُ وَالْقِسِيُّ</h2><p>10 Great Circles · 3 Small Circles · 17 Arcs</p></div>
         <div className="classroom-name-actions">
           <button className="classroom-tiny" aria-pressed={showNames}
@@ -1551,7 +1661,8 @@ export function ClassroomApp(){
         </label>)}</div>
       <p className="classroom-source-note">Circle 9 is schematic. Arcs needing primary-source verification are listed but cannot yet be enabled.</p>
     </aside>
-    <aside className="classroom-tools classroom-glass" aria-label="Whiteboard drawing tools">
+    <aside className="classroom-tools classroom-glass" inert={fullLock}
+      aria-label="Whiteboard drawing tools">
       <div className="classroom-panel-head"><div><span className="classroom-overline">YOUR WORKSPACE</span>
         <h2 className="classroom-tool-heading">Teaching tools</h2><p>Sketch · Measure · Explain</p></div><PenLine size={19}/></div>
       <div className="classroom-tool-section classroom-performance-section">
@@ -1699,6 +1810,21 @@ export function ClassroomApp(){
       </div>
       <div className="classroom-tool-section classroom-view-section">
         <div className="classroom-section-title"><Compass size={15}/> Sphere camera</div>
+        <button type="button" className={"classroom-equator-lock"+(equatorLock?" on":"")}
+          onClick={activateEquatorLock} aria-pressed={equatorLock}
+          aria-label={equatorLock?"Disable Equator Lock":"Lock camera to fully frame the celestial equator"}>
+          <Focus size={19}/>
+          <span><strong>{equatorLock?"Equator Lock ON":"Equator Lock"}</strong>
+            <small>{equatorLock
+              ?"Camera fixed on the full equator · Tap to unlock"
+              :"Automatically frame the entire celestial equator"}</small></span>
+          <span className="classroom-equator-lock-state">{equatorLock?"ON":"OFF"}</span>
+        </button>
+        <p className="classroom-hint">
+          Equator Lock aligns the camera face-on to the celestial equator, keeps its
+          full circle inside the frame and disables camera movement. Drawing and
+          label editing remain available. Full Lock in the header freezes everything.
+        </p>
         <button type="button" className={"classroom-hide-sphere"+(!showSphere?" is-hidden":"")}
           aria-pressed={!showSphere} onClick={()=>setShowSphere(x=>!x)}>
           {showSphere?<EyeOff size={17}/>:<Eye size={17}/>}
@@ -1708,12 +1834,12 @@ export function ClassroomApp(){
           <span className="classroom-hide-status">{showSphere?"SHOWING":"HIDDEN"}</span>
         </button>
         <div className="classroom-segmented">
-          <button className={view==="outside"?"selected":""} onClick={()=>setView("outside")}>Outside</button>
-          <button className={view==="inside"?"selected":""} onClick={()=>setView("inside")}>Inside view</button>
+          <button disabled={equatorLock} className={view==="outside"?"selected":""} onClick={()=>setView("outside")}>Outside</button>
+          <button disabled={equatorLock} className={view==="inside"?"selected":""} onClick={()=>setView("inside")}>Inside view</button>
         </div>
         <div className="classroom-direction-buttons">
           {([["N",[0,0,-1]],["S",[0,0,1]],["E",[1,0,0]],["W",[-1,0,0]],["Top",[0,1,0.0001]],["Bottom",[0,-1,0.0001]]] as [string,Vec][]).map(([name,dir])=>(
-            <button key={name} onClick={()=>setCmd(old=>({number:old.number+1,dir}))}>{name}</button>
+            <button key={name} disabled={equatorLock} onClick={()=>setCmd(old=>({number:old.number+1,dir}))}>{name}</button>
           ))}
         </div>
         <p className="classroom-hint">{view==="inside"?"Inside: scroll / pinch to zoom from the center toward the inner surface. Shape ON paints on the inner wall.":"Outside: scroll / pinch to zoom. N/S/E/W moves across the complete visible hemisphere."}</p>
@@ -1767,7 +1893,7 @@ export function ClassroomApp(){
       <div className="classroom-actions">
         <button onClick={undo} disabled={!edit&&!pending&&!pendingScreen&&!pendingVertices.length&&!pendingScreenVertices.length&&!history.length}><Undo2 size={15}/> Undo</button>
         <button onClick={clear} disabled={!pending&&!pendingScreen&&!pendingVertices.length&&!pendingScreenVertices.length&&marks.length===0&&strokes.length===0&&texts.length===0}><Eraser size={15}/> Clear</button>
-        <button onClick={()=>{cancelHold();setLineMenu(null);setCirclePending(null);setNameTask(null);setSelectedLineKey("");setNameDraft("");setMarks([]);setStrokes([]);setTexts([]);setJoinFrom(null);setHistory([]);setFuture([]);setCompassVisible(false);setPending(null);setPendingScreen(null);setPendingVertices([]);setPendingScreenVertices([]);setEdit(null);setShowSphere(true);setShowNames(true);setRulerVisible(false);setProtractorVisible(false);setVisible(DEFAULT_VISIBLE);setSeasons(SEASONS.map(s=>s.longitude));setZenith(true);setNadir(true);setDirections(true);setView("outside");setCmd(old=>({number:old.number+1,dir:[0,0,1]}));setShape(true);chooseTool("orbit");}}><RotateCcw size={15}/> Reset</button>
+        <button onClick={()=>{cancelHold();setLineMenu(null);setCirclePending(null);setNameTask(null);setSelectedLineKey("");setNameDraft("");setMarks([]);setStrokes([]);setTexts([]);setJoinFrom(null);setHistory([]);setFuture([]);setCompassVisible(false);setPending(null);setPendingScreen(null);setPendingVertices([]);setPendingScreenVertices([]);setEdit(null);setShowSphere(true);setShowNames(true);setRulerVisible(false);setProtractorVisible(false);setVisible(DEFAULT_VISIBLE);setSeasons(SEASONS.map(s=>s.longitude));setZenith(true);setNadir(true);setDirections(true);setView("outside");setCmd(old=>({number:old.number+1,dir:[0,0,1]}));setEquatorLock(false);setShape(true);chooseTool("orbit");}}><RotateCcw size={15}/> Reset</button>
       </div>
     </aside>
     {edit&&!nameTask&&<div className="classroom-endpoint-banner" role="status">
