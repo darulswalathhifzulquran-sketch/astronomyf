@@ -337,9 +337,17 @@ function ClassroomCamera({view,cmd,enabled}:{view:View;cmd:CameraCmd;enabled:boo
 function MarkLine({mark,view,showSphere,edit}:{mark:Mark;view:View;showSphere:boolean;edit:Edit|null}){
   if(mark.points.length<2)return null;
   const midpoint=mark.points[Math.floor(mark.points.length/2)]!;
-  const namePoint=mark.name?lineLabelPoint3D(mark.points):null;
+  // Full closed rounds must show their optional name at the teacher's tap,
+  // not halfway around the ring on the far (possibly hidden) hemisphere.
+  const namePoint=mark.name
+    ?mark.kind==="circle"&&mark.surface&&mark.anchorA
+      ?t(v(mark.anchorA).normalize().multiplyScalar(view==="inside"?0.94:1.065))
+      :lineLabelPoint3D(mark.points)
+    :null;
   return <group>
-    <Line points={mark.points.map(p=>new THREE.Vector3(...p))}
+    <Line points={mark.points.map(p=>
+      new THREE.Vector3(...p).multiplyScalar(mark.kind==="circle"&&mark.surface
+        ?view==="inside"?0.992:1.008:1))}
       color={mark.color} lineWidth={mark.width+0.7}
       opacity={1} transparent depthTest={mark.surface&&showSphere&&view==="outside"}
       depthWrite={false} raycast={()=>null}/>
