@@ -1500,18 +1500,29 @@ export function ClassroomApp(){
     ?[joinFrom.position[0]*stageSize[0],joinFrom.position[1]*stageSize[1]] as XY
     :cameraRef.current?projectPoint(joinFrom.position,cameraRef.current,stageSize[0],stageSize[1]):null):null;
 
-  return <main className="classroom-root classroom-v2" data-panel={mobilePanel} data-view={view} data-shell={showSphere?"shown":"hidden"}>
+  return <main className="classroom-root classroom-v2"
+    data-panel={mobilePanel} data-view={view}
+    data-shell={showSphere?"shown":"hidden"}
+    data-full-lock={fullLock?"true":"false"} data-equator-lock={equatorLock?"true":"false"}>
     <header className="classroom-top classroom-glass">
       <Link to="/" className="classroom-back" aria-label="Back to Observatory"><ArrowLeft size={18}/></Link>
       <div className="classroom-title"><span className="classroom-kicker">TASHRIHUL AFLAK · TEACHING STUDIO</span>
         <span className="classroom-heading">Celestial Whiteboard</span></div>
       <div className="classroom-mobile-tabs">
-        <button className={mobilePanel==="layers"?"selected":""} onClick={()=>setMobilePanel(current=>current==="layers"?"none":"layers")} aria-expanded={mobilePanel==="layers"}>Circles</button>
-        <button className={mobilePanel==="tools"?"selected":""} onClick={()=>setMobilePanel(current=>current==="tools"?"none":"tools")} aria-expanded={mobilePanel==="tools"}>Tools</button>
+        <button disabled={fullLock} className={mobilePanel==="layers"?"selected":""} onClick={()=>setMobilePanel(current=>current==="layers"?"none":"layers")} aria-expanded={mobilePanel==="layers"}>Circles</button>
+        <button disabled={fullLock} className={mobilePanel==="tools"?"selected":""} onClick={()=>setMobilePanel(current=>current==="tools"?"none":"tools")} aria-expanded={mobilePanel==="tools"}>Tools</button>
       </div>
-      <button className="classroom-fullscreen" type="button" title="Fullscreen" onClick={()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()}><Maximize2 size={17}/></button>
+      {equatorLock&&<span className="classroom-header-equator-status" aria-label="Equator camera locked"><Focus size={13}/> EQUATOR</span>}
+      <button className={"classroom-header-full-lock"+(fullLock?" active":"")}
+        type="button" aria-pressed={fullLock} onClick={toggleFullLock}
+        aria-label={fullLock?"Unlock all Classroom controls":"Full Lock editing, movement and camera"}
+        title={fullLock?"Unlock drawing, editing and camera":"Full Lock: freeze drawing, editing, movement and camera"}>
+        {fullLock?<LockKeyholeOpen size={17}/>:<LockKeyhole size={17}/>}
+        <span>{fullLock?"Unlock":"Full Lock"}</span>
+      </button>
+      <button disabled={fullLock} className="classroom-fullscreen" type="button" title="Fullscreen" onClick={()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()}><Maximize2 size={17}/></button>
     </header>
-    <section ref={stageRef} className="classroom-stage" aria-label="Interactive celestial sphere"
+    <section ref={stageRef} className="classroom-stage" inert={fullLock} aria-label="Interactive celestial sphere"
       onPointerDownCapture={screenDown} onPointerMoveCapture={screenMove} onPointerUpCapture={screenUp}
       onPointerCancelCapture={screenCancel} onDoubleClickCapture={screenDoubleClick}
       onContextMenuCapture={screenContextMenu}
@@ -1523,7 +1534,8 @@ export function ClassroomApp(){
         <Sphere geometry={teachingGeometry} sky={classroomSky} lite={lite}
           zenith={zenith} nadir={nadir} directions={directions} seasons={seasons}
           marks={marks} texts={texts} pending={pending} tool={tool} color={color} view={view} cmd={cmd}
-          showSphere={showSphere} showNames={showNames} edit={edit} draft={hollowPenDraft}/>
+          showSphere={showSphere} showNames={showNames} edit={edit} draft={hollowPenDraft}
+          equatorLock={equatorLock} canOrbit={permissions.canOrbit}/>
       </Canvas>
       <svg className="classroom-ink-layer" width="100%" height="100%"
         viewBox={"0 0 "+stageSize[0]+" "+stageSize[1]} preserveAspectRatio="none"
@@ -1558,7 +1570,8 @@ export function ClassroomApp(){
       {protractorVisible&&<ClassroomInstrument type="protractor" stageSize={stageSize} onCommitAngle={addInstrumentAngle} onClose={()=>setProtractorVisible(false)}/>} 
       {compassVisible&&<ClassroomCompass stageSize={stageSize} onDraw={addCompassArc} onClose={()=>setCompassVisible(false)}/>}
     </section>
-    <nav className="classroom-floating-toolbar classroom-glass" role="toolbar" aria-label="Whiteboard drawing toolbar">
+    <nav className="classroom-floating-toolbar classroom-glass" inert={fullLock}
+      role="toolbar" aria-label="Whiteboard drawing toolbar">
       <ToolButton active={tool==="pen"} onClick={()=>chooseTool(tool==="pen"?"orbit":"pen")} label="Pen"><PenLine size={22}/>Pen</ToolButton>
       <ToolButton active={tool==="eraser"} onClick={()=>chooseTool(tool==="eraser"?"orbit":"eraser")} label="Eraser"><Eraser size={22}/>Eraser</ToolButton>
       <ToolButton active={tool==="orbit"} onClick={()=>chooseTool("orbit")} label="Select and rotate sphere"><MousePointer2 size={22}/>Select</ToolButton>
@@ -1589,7 +1602,7 @@ export function ClassroomApp(){
       <button type="button" className={"classroom-toolbar-icon"+(compassVisible?" is-active":"")}
         aria-pressed={compassVisible} aria-label="Toggle compass instrument"
         onClick={()=>setCompassVisible(v=>!v)}><Compass size={22}/><small>Compass</small></button>
-      <button type="button" className="classroom-toolbar-icon" aria-label="Toggle inside or outside view"
+      <button type="button" className="classroom-toolbar-icon" disabled={equatorLock} aria-label="Toggle inside or outside view"
         onClick={()=>{setView(v=>v==="inside"?"outside":"inside");setPending(null);}}><Eye size={22}/><small>{view==="inside"?"Inside":"Outside"}</small></button>
       {(pending||pendingScreen||joinFrom||pendingVertices.length>0||pendingScreenVertices.length>0)&&
         <button type="button" className="classroom-toolbar-icon classroom-toolbar-cancel" aria-label="Cancel current drawing"
@@ -1597,7 +1610,8 @@ export function ClassroomApp(){
           <X size={22}/><small>Cancel</small>
         </button>}
     </nav>
-    <aside className="classroom-layers classroom-glass" aria-label="Celestial circles and arcs controls">
+    <aside className="classroom-layers classroom-glass" inert={fullLock}
+      aria-label="Celestial circles and arcs controls">
       <div className="classroom-panel-head"><div><span className="classroom-overline">GEOMETRY</span><h2 dir="rtl">الدَّوَائِرُ الْعِظَامُ وَالْقِسِيُّ</h2><p>10 Great Circles · 3 Small Circles · 17 Arcs</p></div>
         <div className="classroom-name-actions">
           <button className="classroom-tiny" aria-pressed={showNames}
@@ -1636,7 +1650,8 @@ export function ClassroomApp(){
         </label>)}</div>
       <p className="classroom-source-note">Circle 9 is schematic. Arcs needing primary-source verification are listed but cannot yet be enabled.</p>
     </aside>
-    <aside className="classroom-tools classroom-glass" aria-label="Whiteboard drawing tools">
+    <aside className="classroom-tools classroom-glass" inert={fullLock}
+      aria-label="Whiteboard drawing tools">
       <div className="classroom-panel-head"><div><span className="classroom-overline">YOUR WORKSPACE</span>
         <h2 className="classroom-tool-heading">Teaching tools</h2><p>Sketch · Measure · Explain</p></div><PenLine size={19}/></div>
       <div className="classroom-tool-section classroom-performance-section">
@@ -1784,6 +1799,21 @@ export function ClassroomApp(){
       </div>
       <div className="classroom-tool-section classroom-view-section">
         <div className="classroom-section-title"><Compass size={15}/> Sphere camera</div>
+        <button type="button" className={"classroom-equator-lock"+(equatorLock?" on":"")}
+          onClick={activateEquatorLock} aria-pressed={equatorLock}
+          aria-label={equatorLock?"Disable Equator Lock":"Lock camera to fully frame the celestial equator"}>
+          <Focus size={19}/>
+          <span><strong>{equatorLock?"Equator Lock ON":"Equator Lock"}</strong>
+            <small>{equatorLock
+              ?"Camera fixed on the full equator · Tap to unlock"
+              :"Automatically frame the entire celestial equator"}</small></span>
+          <span className="classroom-equator-lock-state">{equatorLock?"ON":"OFF"}</span>
+        </button>
+        <p className="classroom-hint">
+          Equator Lock aligns the camera face-on to the celestial equator, keeps its
+          full circle inside the frame and disables camera movement. Drawing and
+          label editing remain available. Full Lock in the header freezes everything.
+        </p>
         <button type="button" className={"classroom-hide-sphere"+(!showSphere?" is-hidden":"")}
           aria-pressed={!showSphere} onClick={()=>setShowSphere(x=>!x)}>
           {showSphere?<EyeOff size={17}/>:<Eye size={17}/>}
@@ -1793,12 +1823,12 @@ export function ClassroomApp(){
           <span className="classroom-hide-status">{showSphere?"SHOWING":"HIDDEN"}</span>
         </button>
         <div className="classroom-segmented">
-          <button className={view==="outside"?"selected":""} onClick={()=>setView("outside")}>Outside</button>
-          <button className={view==="inside"?"selected":""} onClick={()=>setView("inside")}>Inside view</button>
+          <button disabled={equatorLock} className={view==="outside"?"selected":""} onClick={()=>setView("outside")}>Outside</button>
+          <button disabled={equatorLock} className={view==="inside"?"selected":""} onClick={()=>setView("inside")}>Inside view</button>
         </div>
         <div className="classroom-direction-buttons">
           {([["N",[0,0,-1]],["S",[0,0,1]],["E",[1,0,0]],["W",[-1,0,0]],["Top",[0,1,0.0001]],["Bottom",[0,-1,0.0001]]] as [string,Vec][]).map(([name,dir])=>(
-            <button key={name} onClick={()=>setCmd(old=>({number:old.number+1,dir}))}>{name}</button>
+            <button key={name} disabled={equatorLock} onClick={()=>setCmd(old=>({number:old.number+1,dir}))}>{name}</button>
           ))}
         </div>
         <p className="classroom-hint">{view==="inside"?"Inside: scroll / pinch to zoom from the center toward the inner surface. Shape ON paints on the inner wall.":"Outside: scroll / pinch to zoom. N/S/E/W moves across the complete visible hemisphere."}</p>
