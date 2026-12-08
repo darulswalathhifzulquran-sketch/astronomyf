@@ -6,6 +6,8 @@ export type DrawnLineCandidate = {
   kind: "mark" | "stroke";
   /** A null denotes a hidden/occluded 3D vertex; never bridge across it. */
   screen: (ScreenXY | null)[];
+  /** A complete circle has no editable start/end vertex. */
+  closed?: boolean;
 };
 export type LinePick = {
   id: string;
@@ -34,6 +36,7 @@ export function pickDrawnLine(
     if (hit && (!body || hit.distance <= body.distance)) {
       body = { kind: candidate.kind, id: candidate.id, endpoint: null, distance: hit.distance };
     }
+    if (candidate.closed) continue;
     for (const [index, vertex] of [
       [0, candidate.screen[0]],
       [1, candidate.screen[candidate.screen.length - 1]],
