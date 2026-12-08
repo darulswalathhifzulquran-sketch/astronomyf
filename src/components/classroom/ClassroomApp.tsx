@@ -4,7 +4,7 @@ import { Html, Line, OrbitControls } from "@react-three/drei";
 import { Link } from "@tanstack/react-router";
 import * as THREE from "three";
 import type { OrbitControls as OrbitImpl } from "three-stdlib";
-import { ArrowLeft, Check, Compass, Eraser, Eye, EyeOff, Maximize2, MousePointer2, Palette, PenLine, RotateCcw, Ruler, Slash, Undo2, X, Shapes, Triangle, DraftingCompass, Redo2, Settings2, Gauge, Save, FolderOpen, FilePlus2, FileDown, FileUp, Link2, Type, Trash2, Pencil, Crosshair } from "lucide-react";
+import { ArrowLeft, Check, Compass, Eraser, Eye, EyeOff, Maximize2, MousePointer2, Palette, PenLine, RotateCcw, Ruler, Slash, Undo2, X, Shapes, Triangle, DraftingCompass, Redo2, Settings2, Gauge, Save, FolderOpen, FilePlus2, FileDown, FileUp, Link2, Type, Trash2, Pencil, Crosshair, Circle as CircleIcon } from "lucide-react";
 import { LAYERS, type LayerDef } from "@/data/layers";
 import { buildLayer } from "@/lib/astronomy/layerGeometry";
 import { computeSky, alignEquinoxesEastWest } from "@/lib/astronomy/sky";
@@ -16,15 +16,16 @@ import { cleanLineName, isValidStoredLineName, lineLabelPoint2D, lineLabelPoint3
 import { newProjectId, readProjects, writeProjects, type SavedProject } from "./projectStorage";
 import { centerAxisPaths, interpolate2, interpolate3, nearestProjectedSegment, perspectiveCorrectRatio } from "./joinGeometry";
 import { pickDrawnLine, pressHasMoved, type DrawnLineCandidate, type LinePick } from "./lineInteraction";
+import { freeCircleCenterFromPixel, freeCirclePoints, type CircleOrientation } from "./freeCircleGeometry";
 import "./Classroom.css";
 import "./ClassroomEnhancements.css";
 
 type Vec = [number,number,number];
 type XY = [number,number];
-type Tool = "orbit" | "pen" | "line" | "ruler" | "eraser" | "triangle" | "protractor" | "join" | "text3d";
+type Tool = "orbit" | "pen" | "line" | "ruler" | "eraser" | "triangle" | "protractor" | "join" | "text3d" | "circle";
 type Place = "inside" | "outside";
 type View = "outside" | "inside";
-type Mark = {id:string;points:Vec[];color:string;width:number;surface:boolean;inside:boolean;measure?:string|undefined;anchorA?:Vec|undefined;anchorB?:Vec|undefined;kind?:"pen"|"line"|"ruler";name?:string|undefined};
+type Mark = {id:string;points:Vec[];color:string;width:number;surface:boolean;inside:boolean;measure?:string|undefined;anchorA?:Vec|undefined;anchorB?:Vec|undefined;kind?:"pen"|"line"|"ruler"|"circle";name?:string|undefined};
 type Stroke = {id:string;points:XY[];color:string;width:number;measure?:{x:number;y:number;label:string};name?:string|undefined};
 type Snapshot = {marks:Mark[];strokes:Stroke[];texts:TextAnnotation[]};
 type NameTask = {kind:"mark"|"stroke";ids:string[];index:number;editing:boolean};
@@ -32,7 +33,7 @@ type JoinEndpoint = {id:string;type:"mark";position:Vec} | {id:string;type:"stro
 type GeometryEntry = {layer:LayerDef;lines:THREE.Vector3[][];label:THREE.Vector3|undefined};
 type ProjectData = {
   visible:string[]; zenith:boolean; nadir:boolean; directions:boolean; seasons:number[];
-  showSphere:boolean; showNames:boolean; view:View; shape:boolean; placement:Place;
+  showSphere:boolean; showNames:boolean; view:View; shape:boolean; placement:Place; circleRadius?:number;
   color:string; width:number; marks:Mark[]; strokes:Stroke[]; texts:TextAnnotation[];
 };
 function validProjectData(value:unknown):value is ProjectData {
@@ -45,6 +46,7 @@ function validProjectData(value:unknown):value is ProjectData {
     (p.view==="inside"||p.view==="outside")&&(p.placement==="inside"||p.placement==="outside")&&
     typeof p.color==="string"&&/^#[0-9a-fA-F]{6}$/.test(p.color)&&
     typeof p.width==="number"&&p.width>=1&&p.width<=9&&
+    (p.circleRadius===undefined||(typeof p.circleRadius==="number"&&p.circleRadius>=0.12&&p.circleRadius<=0.48))&&
     Array.isArray(p.marks)&&p.marks.length<1000&&p.marks.every(m=>!!m&&typeof m.id==="string"&&
       typeof m.color==="string"&&/^#[0-9a-fA-F]{6}$/.test(m.color)&&
       typeof m.width==="number"&&m.width>=1&&m.width<=9&&
@@ -60,7 +62,7 @@ function validProjectData(value:unknown):value is ProjectData {
       /^#[0-9a-fA-F]{6}$/.test(x.color)&&typeof x.size==="number"&&x.size>=0.07&&x.size<=0.5&&
       typeof x.inside==="boolean"&&coord(x.position,3));
 }
-type Gesture = {pointer:number;kind:"screen"|"erase"|"free-line"|"edit"|"sphere"|"free-multi"|"hollow-pen"|"join";x:number;y:number;startX:number;startY:number;dragged:boolean;guide:boolean};
+type Gesture = {pointer:number;kind:"screen"|"erase"|"free-line"|"edit"|"sphere"|"free-multi"|"hollow-pen"|"join"|"circle";x:number;y:number;startX:number;startY:number;dragged:boolean;guide:boolean};
 type Edit = {id:string;endpoint:0|1;kind:"mark"|"stroke"};
 type LineMenu = {selection:LinePick;at:XY};
 type Hold = {pointer:number;start:XY;selection:LinePick;timer:number|null;
@@ -147,7 +149,8 @@ function cutMark(mark:Mark,p:XY,camera:THREE.Camera,w:number,h:number,view:View,
   if(!pts.some(q=>q&&Math.hypot(q[0]-p[0],q[1]-p[1])<radius))return [mark];
   let buffer:Vec[]=[];const pieces:Mark[]=[];
   const flush=()=>{if(buffer.length>=2)pieces.push({...mark,id:mark.id+"-cut-"+pieces.length,points:buffer,
-    anchorA:undefined,anchorB:undefined,measure:undefined,name:pieces.length===0?mark.name:undefined});buffer=[];};
+    anchorA:undefined,anchorB:undefined,measure:undefined,name:pieces.length===0?mark.name:undefined,
+    kind:mark.kind==="circle"?"pen":mark.kind});buffer=[];};
   for(let i=0;i<mark.points.length;i++){
     const q=pts[i];if(q&&Math.hypot(q[0]-p[0],q[1]-p[1])<radius)flush();
     else buffer.push(mark.points[i]!);
@@ -459,6 +462,8 @@ export function ClassroomApp(){
     setRecentColors(previous=>[normalized,...previous.filter(item=>item!==normalized)].slice(0,5));
   };
   const [width,setWidth]=useState(3);
+  const [circleRadius,setCircleRadius]=useState(0.32);
+  const [circlePending,setCirclePending]=useState<XY|null>(null);
   const [pending,setPending]=useState<Vec|null>(null);
   const [pendingScreen,setPendingScreen]=useState<XY|null>(null);
   const [pendingVertices,setPendingVertices]=useState<Vec[]>([]);
@@ -571,13 +576,14 @@ export function ClassroomApp(){
   };
 
   const chooseTool=(next:Tool)=>{
-    cancelHold();setLineMenu(null);
+    cancelHold();setLineMenu(null);setCirclePending(null);
     setTool(next);setPending(null);setPendingScreen(null);setPendingVertices([]);setPendingScreenVertices([]);setDrawing(null);setHollowPenDraft([]);hollowDraftRef.current=[];setEdit(null);setJoinFrom(null);
     setInfo(next==="orbit"?"Drag vertically N–S or horizontally E–W; scroll/pinch to zoom.":
       next==="eraser"?"Click any teacher-drawn line to remove it; drag across a portion to cut it.":
       next==="pen"?"Shape ON: follow ball skin. Inside + Shape OFF: draw hollow 3D segments. Drag along the ruler edge for a perfect straight stroke.":
       next==="join"?"Join: tap any position along a line, circle or arc, then another position. The second tap can also be in empty space.":
-      next==="text3d"?"Enter your text in the toolbox, then click a location on the globe to place it in 3D.": 
+      next==="text3d"?"Enter your text in the toolbox, then click a location on the globe to place it in 3D.":
+      next==="circle"?"Tap anywhere on the canvas, then choose Horizontal or Vertical to create a free 3D circle outside the sphere.": 
       next==="line"?"Shape ON: ball-surface arc. Inside + Shape OFF: 3D straight chord through the hollow interior. Outside + OFF: flat line.":
       next==="triangle"?"Choose three points. Shape ON draws spherical edges; OFF draws straight triangle sides.":
       next==="protractor"?"Choose vertex, first arm, second arm to measure the angle.":
@@ -884,7 +890,7 @@ export function ClassroomApp(){
       if(!camera||mark.points.length<2)continue;
       const step=Math.max(1,Math.ceil(mark.points.length/480));
       const points=mark.points.filter((_,i)=>i%step===0||i===mark.points.length-1);
-      candidates.push({id:mark.id,kind:"mark",screen:points.map(p=>
+      candidates.push({id:mark.id,kind:"mark",closed:mark.kind==="circle",screen:points.map(p=>
         !mark.surface||visiblePoint(p,camera,view,showSphere)?projectPoint(p,camera,w,h):null)});
     }
     for(const stroke of strokes){
