@@ -1,6 +1,6 @@
 import {describe,expect,it} from "vitest";
 import * as THREE from "three";
-import {equatorCameraFrame,followEquatorCamera,classroomLockPermissions} from "../components/classroom/classroomCameraLocks";
+import {equatorCameraFrame,equatorFollowActivationPose,followEquatorCamera,classroomLockPermissions} from "../components/classroom/classroomCameraLocks";
 
 describe("Classroom Equator Lock camera",()=>{
   for(const latitude of [0,20,45,80,90,-45,-90]){
@@ -90,6 +90,36 @@ describe("Equator Follow preserves the full round under sphere movement",()=>{
     const requested=pole.clone().multiplyScalar(8).addScaledVector(side,1).normalize().multiplyScalar(8);
     const next=followEquatorCamera(requested,pole,1.5);
     expect(next.distanceTo(requested)).toBeLessThan(1e-9);
+  });
+});
+
+describe("Equator activation and responsive camera continuity",()=>{
+  it("first activation actually moves the eye to the celestial pole, not the previous default camera",()=>{
+    const pole=new THREE.Vector3(0,0,-1);
+    const defaultEye=new THREE.Vector3(0,0,3.25); // earlier screenshot: viewed from South
+    const position=equatorFollowActivationPose(false,defaultEye,pole,1.78,45);
+    expect(position.clone().normalize().dot(pole)).toBeCloseTo(1,10);
+    expect(position.z).toBeLessThan(-3.2);
+    expect(position.distanceTo(defaultEye)).toBeGreaterThan(6);
+  });
+  it("subsequent orbit/resize preserves the chosen view instead of snapping to the pole",()=>{
+    const pole=new THREE.Vector3(0,0,-1);
+    const position=equatorFollowActivationPose(false,new THREE.Vector3(0,0,3.25),pole,1,45);
+    const moved=position.clone().applyAxisAngle(new THREE.Vector3(0,1,0),.18);
+    const newPosition=equatorFollowActivationPose(true,moved,pole,1,45);
+    expect(newPosition.clone().normalize().angleTo(moved.clone().normalize())).toBeLessThan(1e-9);
+    expect(newPosition.distanceTo(position)).toBeGreaterThan(.1);
+    const portrait=equatorFollowActivationPose(true,newPosition,pole,.48,45);
+    expect(portrait.clone().normalize().angleTo(moved.clone().normalize())).toBeLessThan(1e-9);
+    expect(portrait.length()).toBeGreaterThan(newPosition.length());
+  });
+  it("avoids sudden zoom jumps immediately after switching Equator Follow ON",()=>{
+    for(const aspect of [.48,.56,1,1.78]){
+      const pole=new THREE.Vector3(0,0,-1);
+      const initial=equatorFollowActivationPose(false,new THREE.Vector3(0,0,3.25),pole,aspect,45);
+      const immediatelyTracked=equatorFollowActivationPose(true,initial,pole,aspect,45);
+      expect(immediatelyTracked.distanceTo(initial)).toBeLessThan(1e-8);
+    }
   });
 });
 
