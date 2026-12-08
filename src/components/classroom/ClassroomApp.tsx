@@ -17,7 +17,7 @@ import { newProjectId, readProjects, writeProjects, type SavedProject } from "./
 import { centerAxisPaths, interpolate2, interpolate3, nearestProjectedSegment, perspectiveCorrectRatio } from "./joinGeometry";
 import { pickDrawnLine, pressHasMoved, type DrawnLineCandidate, type LinePick } from "./lineInteraction";
 import { sphericalRoundPoints, roundLabelAnchor, type CircleOrientation } from "./freeCircleGeometry";
-import {equatorCameraFrame, classroomLockPermissions} from "./classroomCameraLocks";
+import {equatorCameraFrame, followEquatorCamera, classroomLockPermissions} from "./classroomCameraLocks";
 import "./Classroom.css";
 import "./ClassroomEnhancements.css";
 
@@ -322,6 +322,23 @@ function ClassroomCamera({view,cmd,enabled,equatorLock,pole,frozen}:{
   const {camera,size}=useThree();
   const controls=useRef<OrbitImpl>(null);
   const equatorWasActive=useRef(false);
+  const correcting=useRef(false);
+  const aspect=size.width/Math.max(1,size.height);
+  const follow=()=>{
+    if(!equatorLock||frozen||correcting.current)return;
+    const position=followEquatorCamera(camera.position,pole,aspect,(camera as THREE.PerspectiveCamera).fov);
+    const target=controls.current?.target;
+    if(camera.position.distanceToSquared(position)<1e-9&&(!target||target.lengthSq()<1e-9))return;
+    correcting.current=true;
+    try {
+      camera.position.copy(position);
+      target?.set(0,0,0);
+      camera.lookAt(0,0,0);
+      controls.current?.update();
+    }finally{
+      correcting.current=false;
+    }
+  };
   // Standard navigation commands continue to work after Equator Lock is off.
   // Disabling Equator Lock deliberately keeps its last view until the teacher
   // moves the camera rather than unexpectedly jumping to a cardinal preset.
@@ -348,15 +365,23 @@ function ClassroomCamera({view,cmd,enabled,equatorLock,pole,frozen}:{
     perspective.fov=45;
     perspective.near=0.002;
     perspective.updateProjectionMatrix();
-    const frame=equatorCameraFrame(pole,size.width/Math.max(1,size.height),perspective.fov);
-    controls.current?.saveState();
-    controls.current?.reset(); // discard residual orbit damping before framing
-    camera.position.copy(frame.position);
-    camera.up.copy(frame.up);
-    camera.lookAt(frame.target);
+    if(!equatorWasActive.current){
+      // First activation frames the full round face-on.
+      const frame=equatorCameraFrame(pole,aspect,perspective.fov);
+      controls.current?.saveState();
+      controls.current?.reset(); // discard momentum from the previous view
+      camera.position.copy(frame.position);
+      camera.up.copy(frame.up);
+      camera.lookAt(frame.target);
+    }else{
+      // Responsive resizing must NOT reset the teacher's current orbit.
+      camera.position.copy(followEquatorCamera(camera.position,pole,aspect,perspective.fov));
+      camera.lookAt(0,0,0);
+    }
+    equatorWasActive.current=true;
     controls.current?.target.set(0,0,0);
     controls.current?.update();
-  },[camera,equatorLock,pole,size.width,size.height]);
+  },[camera,equatorLock,pole,size.width,size.height,aspect]);
   useEffect(()=>{
     if(!frozen)return;
     // Save the current viewpoint as the temporary control home, then reset
@@ -365,11 +390,12 @@ function ClassroomCamera({view,cmd,enabled,equatorLock,pole,frozen}:{
     controls.current?.reset();
   },[frozen]);
   return <OrbitControls ref={controls as never} makeDefault enabled={enabled} enablePan={false}
+    onChange={follow}
     enableDamping dampingFactor={0.07} rotateSpeed={0.83} zoomSpeed={0.85}
     minPolarAngle={0.0001} maxPolarAngle={Math.PI-0.0001}
     minAzimuthAngle={-Infinity} maxAzimuthAngle={Infinity}
     minDistance={view==="inside"&&!equatorLock?0.002:1.3}
-    maxDistance={view==="inside"&&!equatorLock?0.992:11}/>;
+    maxDistance={view==="inside"&&!equatorLock?0.992:25}/>;
 }
 function MarkLine({mark,view,showSphere,edit}:{mark:Mark;view:View;showSphere:boolean;edit:Edit|null}){
   if(mark.points.length<2)return null;
@@ -636,10 +662,10 @@ export function ClassroomApp(){
       setView("outside");
       setMobilePanel("none");
       setEquatorLock(true);
-      setInfo("Equator Lock ON — entire equator framed, camera rotation and zoom locked. Drawing remains available.");
+      setInfo("Equator Follow ON — rotate or zoom the sphere; the camera tracks and recenters the full equator automatically.");
     }else{
       setEquatorLock(false);
-      setInfo("Equator Lock OFF — camera rotation and zoom available again.");
+      setInfo("Equator Follow OFF — normal unrestricted sphere rotation and zoom restored.");
     }
   };
   const toggleFullLock=()=>{
@@ -1812,18 +1838,19 @@ export function ClassroomApp(){
         <div className="classroom-section-title"><Compass size={15}/> Sphere camera</div>
         <button type="button" className={"classroom-equator-lock"+(equatorLock?" on":"")}
           onClick={activateEquatorLock} aria-pressed={equatorLock}
-          aria-label={equatorLock?"Disable Equator Lock":"Lock camera to fully frame the celestial equator"}>
+          aria-label={equatorLock?"Disable Equator Follow":"Keep the celestial equator centered while rotating and zooming"}>
           <Focus size={19}/>
           <span><strong>{equatorLock?"Equator Lock ON":"Equator Lock"}</strong>
             <small>{equatorLock
-              ?"Camera fixed on the full equator · Tap to unlock"
+              ?"Follow ON · rotate sphere, equator stays centred"
               :"Automatically frame the entire celestial equator"}</small></span>
           <span className="classroom-equator-lock-state">{equatorLock?"ON":"OFF"}</span>
         </button>
         <p className="classroom-hint">
-          Equator Lock aligns the camera face-on to the celestial equator, keeps its
-          full circle inside the frame and disables camera movement. Drawing and
-          label editing remain available. Full Lock in the header freezes everything.
+          Equator Follow keeps the full celestial equator centred while you drag,
+          rotate or zoom the sphere. The camera moves with you and automatically
+          adjusts the angle and distance when needed. Drawing and label editing
+          still work. Only Full Lock freezes the camera and all editing.
         </p>
         <button type="button" className={"classroom-hide-sphere"+(!showSphere?" is-hidden":"")}
           aria-pressed={!showSphere} onClick={()=>setShowSphere(x=>!x)}>
