@@ -17,7 +17,7 @@ import { newProjectId, readProjects, writeProjects, type SavedProject } from "./
 import { centerAxisPaths, interpolate2, interpolate3, nearestProjectedSegment, perspectiveCorrectRatio } from "./joinGeometry";
 import { pickDrawnLine, pressHasMoved, type DrawnLineCandidate, type LinePick } from "./lineInteraction";
 import { sphericalRoundPoints, roundLabelAnchor, type CircleOrientation } from "./freeCircleGeometry";
-import {equatorCameraFrame, followEquatorCamera, classroomLockPermissions} from "./classroomCameraLocks";
+import {equatorCameraFrame, equatorFollowActivationPose, followEquatorCamera, classroomLockPermissions} from "./classroomCameraLocks";
 import "./Classroom.css";
 import "./ClassroomEnhancements.css";
 
@@ -255,16 +255,28 @@ const LABEL_TARGETS:XY[]=[
   [-0.49,-0.26], [0.51,-0.24], [-0.20,-0.54], [0.22,-0.51],
   [0.00,0.73], [0.02,-0.72],
 ];
+// Reference tags already occupy these positions. Keep great-circle names
+// clear of East/West, north/south, zenith/nadir and equinox markers instead
+// of letting the ecliptic name overlap the West label (reported screenshot).
+const LABEL_RESERVED_POINTS=[
+  V(-1.16,0,0),V(1.16,0,0),V(0,0,-1.16),V(0,0,1.16),
+  V(0,1.18,0),V(0,-1.18,0),
+  V(-1.12,0.22,0),V(1.12,0.22,0),
+];
 function CircleName({layer,lines,index,view}:{
   layer:LayerDef;lines:THREE.Vector3[][];index:number;view:View;
 }){
   const group=useRef<THREE.Group>(null);
   const element=useRef<HTMLDivElement>(null);
   const sample=useMemo(()=>new THREE.Vector3(),[]);
+  const projectedReserved=useMemo(()=>
+    LABEL_RESERVED_POINTS.map(()=>new THREE.Vector3()),[]);
   useFrame(({camera})=>{
     if(!group.current||!element.current)return;
     // Demand-driven frames can be sparse; always update the label when camera moves.
     const [targetX,targetY]=LABEL_TARGETS[index]??[0,0];
+    for(let i=0;i<LABEL_RESERVED_POINTS.length;i++)
+      projectedReserved[i]!.copy(LABEL_RESERVED_POINTS[i]!).project(camera);
     let bestPoint:THREE.Vector3|null=null;
     let bestScore=Number.POSITIVE_INFINITY;
     for(const pts of lines){
@@ -273,7 +285,12 @@ function CircleName({layer,lines,index,view}:{
         if(view==="outside"&&point.dot(camera.position)<0.18)continue;
         sample.copy(point).multiplyScalar(view==="inside"?0.978:1.055).project(camera);
         if(sample.z<-1||sample.z>1||Math.abs(sample.x)>0.97||Math.abs(sample.y)>0.94)continue;
-        const score=(sample.x-targetX)**2+(sample.y-targetY)**2;
+        let score=(sample.x-targetX)**2+(sample.y-targetY)**2;
+        for(const reserved of projectedReserved){
+          if(reserved.z<-1||reserved.z>1)continue;
+          const dx=Math.abs(sample.x-reserved.x),dy=Math.abs(sample.y-reserved.y);
+          if(dx<0.28&&dy<0.17)score+=2;
+        }
         if(score<bestScore){bestScore=score;bestPoint=point;}
       }
     }
@@ -319,7 +336,7 @@ const ClassroomGeometryLayer=memo(function ClassroomGeometryLayer({
 function ClassroomCamera({view,cmd,enabled,equatorLock,pole,frozen}:{
   view:View;cmd:CameraCmd;enabled:boolean;equatorLock:boolean;pole:THREE.Vector3;frozen:boolean;
 }){
-  const {camera,size}=useThree();
+  const {camera,size,invalidate}=useThree();
   const controls=useRef<OrbitImpl>(null);
   const equatorWasActive=useRef(false);
   const correcting=useRef(false);
@@ -335,6 +352,7 @@ function ClassroomCamera({view,cmd,enabled,equatorLock,pole,frozen}:{
       target?.set(0,0,0);
       camera.lookAt(0,0,0);
       controls.current?.update();
+      invalidate();
     }finally{
       correcting.current=false;
     }
@@ -360,28 +378,33 @@ function ClassroomCamera({view,cmd,enabled,equatorLock,pole,frozen}:{
   },[view,cmd,camera,equatorLock]);
   useEffect(()=>{
     if(!equatorLock)return;
-    equatorWasActive.current=true;
+    // CRITICAL: read previous state BEFORE marking tracking active. Previously
+    // equatorWasActive was set to true at entry, making the initial
+    // face-on frame unreachable and leaving the equator near the bottom.
+    const wasTracking=equatorWasActive.current;
     const perspective=camera as THREE.PerspectiveCamera;
-    perspective.fov=45;
-    perspective.near=0.002;
-    perspective.updateProjectionMatrix();
-    if(!equatorWasActive.current){
-      // First activation frames the full round face-on.
-      const frame=equatorCameraFrame(pole,aspect,perspective.fov);
-      controls.current?.saveState();
-      controls.current?.reset(); // discard momentum from the previous view
-      camera.position.copy(frame.position);
-      camera.up.copy(frame.up);
-      camera.lookAt(frame.target);
-    }else{
-      // Responsive resizing must NOT reset the teacher's current orbit.
-      camera.position.copy(followEquatorCamera(camera.position,pole,aspect,perspective.fov));
+    correcting.current=true;
+    try{
+      perspective.fov=45;
+      perspective.near=0.002;
+      perspective.updateProjectionMatrix();
+      if(!wasTracking){
+        controls.current?.saveState();
+        controls.current?.reset();
+        // Keep screen upright while looking *along* the equatorial pole.
+        camera.up.copy(equatorCameraFrame(pole,aspect,perspective.fov).up);
+      }
+      camera.position.copy(equatorFollowActivationPose(
+        wasTracking,camera.position,pole,aspect,perspective.fov));
+      controls.current?.target.set(0,0,0);
       camera.lookAt(0,0,0);
+      controls.current?.update();
+      equatorWasActive.current=true;
+      invalidate(); // Canvas uses frameloop="demand"
+    }finally{
+      correcting.current=false;
     }
-    equatorWasActive.current=true;
-    controls.current?.target.set(0,0,0);
-    controls.current?.update();
-  },[camera,equatorLock,pole,size.width,size.height,aspect]);
+  },[camera,equatorLock,pole,aspect,invalidate]);
   useEffect(()=>{
     if(!frozen)return;
     // Save the current viewpoint as the temporary control home, then reset
@@ -391,7 +414,7 @@ function ClassroomCamera({view,cmd,enabled,equatorLock,pole,frozen}:{
   },[frozen]);
   return <OrbitControls ref={controls as never} makeDefault enabled={enabled} enablePan={false}
     onChange={follow}
-    enableDamping dampingFactor={0.07} rotateSpeed={0.83} zoomSpeed={0.85}
+    enableDamping={!equatorLock} dampingFactor={0.07} rotateSpeed={0.83} zoomSpeed={0.85}
     minPolarAngle={0.0001} maxPolarAngle={Math.PI-0.0001}
     minAzimuthAngle={-Infinity} maxAzimuthAngle={Infinity}
     minDistance={view==="inside"&&!equatorLock?0.002:1.3}

@@ -68,13 +68,32 @@ export function followEquatorCamera(
     direction.copy(axis).multiplyScalar(Math.cos(maxTilt))
       .addScaledVector(tangent,Math.sin(maxTilt)).normalize();
   }
-  // Conservative perspective bound: for any unit-sphere point, the nearest
-  // possible depth is distance-1. Leave 20% screen margin even at max tilt.
+  // Fit the *equatorial ring*, rather than the entire solid globe.
+  // The old distance-1 bound over-zoomed immediately after switching ON:
+  // the first orbit event would jump from distance 3.25 to ~3.9 (desktop).
+  // Now the initial face-on and tracking distances are consistent.
   const vfov=Math.max(10,Math.min(150,fovDegrees))*Math.PI/180;
   const tanHalf=Math.tan(vfov/2);
   const ratio=Math.max(0.2,Math.min(5,aspect));
-  const minDistance=1+1.2/Math.min(tanHalf,tanHalf*ratio);
+  const tilt=Math.acos(THREE.MathUtils.clamp(direction.dot(axis),-1,1));
+  const minDistance=Math.max(3.25,Math.sin(tilt)+1.16/Math.min(tanHalf,tanHalf*ratio));
   return direction.multiplyScalar(Math.max(requestedDistance,minDistance));
+}
+
+/** On the first Equator Lock activation the camera MUST snap to the
+ * equatorial pole. Later resize/render updates instead retain the orbit the
+ * user already chose. Keep this decision separate from state mutation.
+ */
+export function equatorFollowActivationPose(
+  wasTracking: boolean,
+  previousPosition: THREE.Vector3,
+  pole: THREE.Vector3,
+  aspect = 1,
+  fovDegrees = 45,
+): THREE.Vector3 {
+  return wasTracking
+    ? followEquatorCamera(previousPosition,pole,aspect,fovDegrees)
+    : equatorCameraFrame(pole,aspect,fovDegrees).position;
 }
 
 /** A full lock blocks all canvas/editor/sidebar controls, not only rotation.
