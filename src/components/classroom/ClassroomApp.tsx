@@ -613,7 +613,54 @@ export function ClassroomApp(){
     setInfo("Line name removed. The drawing is preserved.");
   };
 
+  const activateEquatorLock=()=>{
+    if(fullLock)return;
+    cancelHold();gesture.current=null;
+    setLineMenu(null);setCirclePending(null);setEdit(null);
+    setPending(null);setPendingScreen(null);
+    setPendingVertices([]);setPendingScreenVertices([]);
+    setDrawing(null);setHollowPenDraft([]);hollowDraftRef.current=[];
+    if(!equatorLock){
+      // The reference equator must remain visible throughout camera lock.
+      setVisible(old=>old.includes("01_equator")?old:[...old,"01_equator"]);
+      setView("outside");
+      setMobilePanel("none");
+      setEquatorLock(true);
+      setInfo("Equator Lock ON — entire equator framed, camera rotation and zoom locked. Drawing remains available.");
+    }else{
+      setEquatorLock(false);
+      setInfo("Equator Lock OFF — camera rotation and zoom available again.");
+    }
+  };
+  const toggleFullLock=()=>{
+    if(fullLock){
+      setFullLock(false);
+      setInfo(equatorLock
+        ?"Full Lock OFF — tools enabled; Equator camera lock remains ON."
+        :"Full Lock OFF — drawing, editing and camera controls enabled.");
+      return;
+    }
+    // Cancel uncommitted gestures before disabling the stage. Saved marks,
+    // line names, history and projects are never touched by Full Lock.
+    cancelHold();gesture.current=null;
+    setLineMenu(null);setCirclePending(null);setEdit(null);
+    setNameTask(null);setNameDraft("");
+    setJoinFrom(null);
+    setPending(null);setPendingScreen(null);
+    setPendingVertices([]);setPendingScreenVertices([]);
+    setDrawing(null);setHollowPenDraft([]);hollowDraftRef.current=[];
+    setFullLock(true);
+    setInfo("FULL LOCK ON — editing, drawing, line movement and camera controls are frozen. Use Unlock in the header.");
+  };
+  // Protect the reference equator even if Hide All or a saved project changes
+  // the visibility list during an active Equator Lock.
+  useEffect(()=>{
+    if(equatorLock){
+      setVisible(old=>old.includes("01_equator")?old:[...old,"01_equator"]);
+    }
+  },[equatorLock,visible]);
   const chooseTool=(next:Tool)=>{
+    if(fullLock)return;
     cancelHold();setLineMenu(null);setCirclePending(null);
     setTool(next);setPending(null);setPendingScreen(null);setPendingVertices([]);setPendingScreenVertices([]);setDrawing(null);setHollowPenDraft([]);hollowDraftRef.current=[];setEdit(null);setJoinFrom(null);
     setInfo(next==="orbit"?"Drag vertically N–S or horizontally E–W; scroll/pinch to zoom.":
@@ -1045,6 +1092,7 @@ export function ClassroomApp(){
       :"Full vertical meridian-like round drawn on the sphere through the tapped position. Name it or skip.");
   };
   const screenDown=(e:ReactPointerEvent<HTMLElement>)=>{
+    if(fullLock)return;
     if((e.target as Element).closest(".classroom-instrument"))return;
     if(!e.isPrimary){
       cancelHold();gesture.current=null;return;
@@ -1100,6 +1148,7 @@ export function ClassroomApp(){
     if(kind==="erase")setEraserCursor(normalizedFromPixel(p));
   };
   const screenMove=(e:ReactPointerEvent<HTMLElement>)=>{
+    if(fullLock)return;
     const p=pixelFromClient(e.clientX,e.clientY);
     const holding=holdRef.current;
     if(holding&&holding.pointer===e.pointerId){
@@ -1171,6 +1220,7 @@ export function ClassroomApp(){
     }
   };
   const screenUp=(e:ReactPointerEvent<HTMLElement>)=>{
+    if(fullLock)return;
     const holding=holdRef.current;
     if(holding&&holding.pointer===e.pointerId){
       const dragged=holding.dragged;
@@ -1248,6 +1298,7 @@ export function ClassroomApp(){
     }
   };
   const screenDoubleClick=(e:ReactMouseEvent<HTMLElement>)=>{
+    if(fullLock)return;
     // Select mode prevents double clicks from creating or erasing drawings.
     if(tool!=="orbit"||nameTask||lineMenu)return;
     const pixel=pixelFromClient(e.clientX,e.clientY);
@@ -1257,6 +1308,7 @@ export function ClassroomApp(){
     openLineActions(selection,pixel);
   };
   const screenContextMenu=(e:ReactMouseEvent<HTMLElement>)=>{
+    if(fullLock)return;
     if(tool!=="orbit")return;
     // Prevent Android's native press-selection menu from covering our own.
     e.preventDefault();
@@ -1353,11 +1405,13 @@ export function ClassroomApp(){
   };
 
   const captureProject=():ProjectData=>({visible,zenith,nadir,directions,seasons,showSphere,showNames,
-    view,shape,placement,color,width,marks,strokes,texts});
+    view,shape,placement,color,width,marks,strokes,texts,equatorLock});
   const applyProject=(data:ProjectData)=>{
     setVisible(data.visible);setZenith(data.zenith);setNadir(data.nadir);setDirections(data.directions);
     setSeasons(data.seasons);setShowSphere(data.showSphere);setShowNames(data.showNames);
-    setView(data.view);setShape(data.shape);setPlacement(data.placement);
+    setEquatorLock(Boolean(data.equatorLock));
+    setView(data.equatorLock?"outside":data.view);
+    setShape(data.shape);setPlacement(data.placement);
     setColor(data.color);setHexDraft(data.color);setWidth(data.width);setCirclePending(null);
     cancelHold();setLineMenu(null);setEdit(null);
     setNameTask(null);setNameDraft("");setSelectedLineKey("");
@@ -1437,7 +1491,7 @@ export function ClassroomApp(){
     setMarks([]);setStrokes([]);setTexts([]);setHistory([]);setFuture([]);
     setVisible(DEFAULT_VISIBLE);setSeasons(SEASONS.map(x=>x.longitude));
     setZenith(true);setNadir(true);setDirections(true);setShowSphere(true);setShowNames(true);
-    setShape(true);setPlacement("inside");setView("outside");setCirclePending(null);
+    setShape(true);setPlacement("inside");setView("outside");setCirclePending(null);setEquatorLock(false);
     setCmd(old=>({number:old.number+1,dir:[0,0,1]}));
     chooseTool("orbit");setActiveProjectId(null);setSelectedProjectId("");
     setProjectName("Untitled Classroom");setInfo("New classroom project ready.");
@@ -1798,7 +1852,7 @@ export function ClassroomApp(){
       <div className="classroom-actions">
         <button onClick={undo} disabled={!edit&&!pending&&!pendingScreen&&!pendingVertices.length&&!pendingScreenVertices.length&&!history.length}><Undo2 size={15}/> Undo</button>
         <button onClick={clear} disabled={!pending&&!pendingScreen&&!pendingVertices.length&&!pendingScreenVertices.length&&marks.length===0&&strokes.length===0&&texts.length===0}><Eraser size={15}/> Clear</button>
-        <button onClick={()=>{cancelHold();setLineMenu(null);setCirclePending(null);setNameTask(null);setSelectedLineKey("");setNameDraft("");setMarks([]);setStrokes([]);setTexts([]);setJoinFrom(null);setHistory([]);setFuture([]);setCompassVisible(false);setPending(null);setPendingScreen(null);setPendingVertices([]);setPendingScreenVertices([]);setEdit(null);setShowSphere(true);setShowNames(true);setRulerVisible(false);setProtractorVisible(false);setVisible(DEFAULT_VISIBLE);setSeasons(SEASONS.map(s=>s.longitude));setZenith(true);setNadir(true);setDirections(true);setView("outside");setCmd(old=>({number:old.number+1,dir:[0,0,1]}));setShape(true);chooseTool("orbit");}}><RotateCcw size={15}/> Reset</button>
+        <button onClick={()=>{cancelHold();setLineMenu(null);setCirclePending(null);setNameTask(null);setSelectedLineKey("");setNameDraft("");setMarks([]);setStrokes([]);setTexts([]);setJoinFrom(null);setHistory([]);setFuture([]);setCompassVisible(false);setPending(null);setPendingScreen(null);setPendingVertices([]);setPendingScreenVertices([]);setEdit(null);setShowSphere(true);setShowNames(true);setRulerVisible(false);setProtractorVisible(false);setVisible(DEFAULT_VISIBLE);setSeasons(SEASONS.map(s=>s.longitude));setZenith(true);setNadir(true);setDirections(true);setView("outside");setCmd(old=>({number:old.number+1,dir:[0,0,1]}));setEquatorLock(false);setShape(true);chooseTool("orbit");}}><RotateCcw size={15}/> Reset</button>
       </div>
     </aside>
     {edit&&!nameTask&&<div className="classroom-endpoint-banner" role="status">
