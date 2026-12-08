@@ -316,8 +316,8 @@ const ClassroomGeometryLayer=memo(function ClassroomGeometryLayer({
         ar={layer.ar} en={layer.en} color={layer.color} view={view} showSphere={showSphere}/>)}
   </group>;
 });
-function ClassroomCamera({view,cmd,enabled,equatorLock,pole}:{
-  view:View;cmd:CameraCmd;enabled:boolean;equatorLock:boolean;pole:THREE.Vector3;
+function ClassroomCamera({view,cmd,enabled,equatorLock,pole,frozen}:{
+  view:View;cmd:CameraCmd;enabled:boolean;equatorLock:boolean;pole:THREE.Vector3;frozen:boolean;
 }){
   const {camera,size}=useThree();
   const controls=useRef<OrbitImpl>(null);
@@ -349,12 +349,21 @@ function ClassroomCamera({view,cmd,enabled,equatorLock,pole}:{
     perspective.near=0.002;
     perspective.updateProjectionMatrix();
     const frame=equatorCameraFrame(pole,size.width/Math.max(1,size.height),perspective.fov);
+    controls.current?.saveState();
+    controls.current?.reset(); // discard residual orbit damping before framing
     camera.position.copy(frame.position);
     camera.up.copy(frame.up);
     camera.lookAt(frame.target);
     controls.current?.target.set(0,0,0);
     controls.current?.update();
   },[camera,equatorLock,pole,size.width,size.height]);
+  useEffect(()=>{
+    if(!frozen)return;
+    // Save the current viewpoint as the temporary control home, then reset
+    // to cancel any momentum from the pointer movement before Full Lock.
+    controls.current?.saveState();
+    controls.current?.reset();
+  },[frozen]);
   return <OrbitControls ref={controls as never} makeDefault enabled={enabled} enablePan={false}
     enableDamping dampingFactor={0.07} rotateSpeed={0.83} zoomSpeed={0.85}
     minPolarAngle={0.0001} maxPolarAngle={Math.PI-0.0001}
@@ -409,17 +418,17 @@ function MarkLine({mark,view,showSphere,edit}:{mark:Mark;view:View;showSphere:bo
     })}
   </group>;
 }
-function Sphere({geometry,sky,lite,zenith,nadir,directions,seasons,marks,texts,pending,tool,color,view,cmd,showSphere,showNames,edit,draft,equatorLock,canOrbit}:{
+function Sphere({geometry,sky,lite,zenith,nadir,directions,seasons,marks,texts,pending,tool,color,view,cmd,showSphere,showNames,edit,draft,equatorLock,canOrbit,fullLock}:{
  geometry:GeometryEntry[];sky:ReturnType<typeof computeSky>;lite:boolean;
  zenith:boolean;nadir:boolean;directions:boolean;seasons:number[];
  marks:Mark[];texts:TextAnnotation[];pending:Vec|null;tool:Tool;color:string;view:View;cmd:CameraCmd;showSphere:boolean;showNames:boolean;
- edit:Edit|null;draft:Vec[];equatorLock:boolean;canOrbit:boolean;
+ edit:Edit|null;draft:Vec[];equatorLock:boolean;canOrbit:boolean;fullLock:boolean;
 }){
   // All tool positions are resolved once from stage-relative pointer coordinates.
   // The invisible sphere is visual-only here; stage handles click raycasting.
   return <>
     <ambientLight intensity={0.9}/>
-    <ClassroomCamera view={view} cmd={cmd} enabled={canOrbit} equatorLock={equatorLock} pole={sky.P}/>
+    <ClassroomCamera view={view} cmd={cmd} enabled={canOrbit} equatorLock={equatorLock} pole={sky.P} frozen={fullLock}/>
     {showSphere&&view==="outside"&&<mesh renderOrder={-1} raycast={()=>null}>
       <sphereGeometry args={[0.997,72,56]}/><meshBasicMaterial colorWrite={false} depthWrite/>
     </mesh>}
@@ -650,6 +659,7 @@ export function ClassroomApp(){
     setPending(null);setPendingScreen(null);
     setPendingVertices([]);setPendingScreenVertices([]);
     setDrawing(null);setHollowPenDraft([]);hollowDraftRef.current=[];
+    setMobilePanel("none");
     setFullLock(true);
     setInfo("FULL LOCK ON — editing, drawing, line movement and camera controls are frozen. Use Unlock in the header.");
   };
@@ -1536,7 +1546,7 @@ export function ClassroomApp(){
           zenith={zenith} nadir={nadir} directions={directions} seasons={seasons}
           marks={marks} texts={texts} pending={pending} tool={tool} color={color} view={view} cmd={cmd}
           showSphere={showSphere} showNames={showNames} edit={edit} draft={hollowPenDraft}
-          equatorLock={equatorLock} canOrbit={permissions.canOrbit}/>
+          equatorLock={equatorLock} canOrbit={permissions.canOrbit} fullLock={fullLock}/>
       </Canvas>
       <svg className="classroom-ink-layer" width="100%" height="100%"
         viewBox={"0 0 "+stageSize[0]+" "+stageSize[1]} preserveAspectRatio="none"
