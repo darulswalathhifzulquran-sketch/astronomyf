@@ -1,64 +1,82 @@
-/** Independent full rounds drawn ON the Classroom unit celestial sphere.
+/** Independent full rounds on the unit celestial sphere.
  *
- * Every point lies on x² + y² + z² = 1. Horizontal rounds are latitude-like
- * small circles in a constant-height Y plane. Vertical rounds are meridian-like
- * great circles in a plane containing the Y (zenith/nadir) axis.
+ * "Horizontal" is a horizon-parallel circle at the tap's fixed Y coordinate.
+ * "Vertical" is the user's traditional مدار يومي (diurnal/declination
+ * circle), whose plane is PERPENDICULAR to the celestial polar axis and
+ * parallel to معدل النهار (celestial equator). It NEVER traces a meridian
+ * through the celestial poles.
  *
- * The tap is always on the resulting circle; there is no outside placement
- * plane, radius control, or arbitrary off-sphere center.
+ * The selected tap belongs to the new closed circle, and all generated
+ * vertices lie on the actual sphere x²+y²+z²=1. The drawing is independent
+ * of the preloaded reference-circle visibility.
  */
-export type Vector3Tuple = [number,number,number];
-export type CircleOrientation = "horizontal" | "vertical";
+export type Vector3Tuple=[number,number,number];
+export type CircleOrientation="horizontal"|"vertical";
+const DEFAULT_SEGMENTS=128;
+const UNIT_POLE:Vector3Tuple=[0,0,-1];
 
-const DEFAULT_SEGMENTS = 128;
-
-/** Return a closed unit-sphere loop; null means a degenerate horizontal
- * circle at a pole, where no round could be drawn at the requested height. */
 export function sphericalRoundPoints(
-  tap: Vector3Tuple,
-  orientation: CircleOrientation,
-  segments = DEFAULT_SEGMENTS,
-): Vector3Tuple[] | null {
+  tap:Vector3Tuple,
+  orientation:CircleOrientation,
+  segments=DEFAULT_SEGMENTS,
+  celestialPole:Vector3Tuple=UNIT_POLE,
+):Vector3Tuple[]|null{
   if(!tap.every(Number.isFinite))return null;
-  const length=Math.hypot(tap[0],tap[1],tap[2]);
-  if(length<1e-10)return null;
-  const px=tap[0]/length, py=tap[1]/length, pz=tap[2]/length;
+  const len=Math.hypot(...tap);
+  if(len<1e-10)return null;
+  const px=tap[0]/len,py=tap[1]/len,pz=tap[2]/len;
   const count=Math.max(48,Math.min(256,Math.round(segments)));
   const points:Vector3Tuple[]=[];
-  const theta0=Math.atan2(pz,px);
 
   if(orientation==="horizontal"){
-    // The circle is the intersection of the sphere with y = py.
-    const r=Math.sqrt(Math.max(0,1-py*py));
-    if(r<0.04)return null;
+    // Preserve the original correct horizon-parallel circle unchanged.
+    const radius=Math.sqrt(Math.max(0,1-py*py));
+    if(radius<0.04)return null;
+    const startingAngle=Math.atan2(pz,px);
     for(let i=0;i<count;i++){
-      const a=theta0+Math.PI*2*i/count;
-      points.push([r*Math.cos(a),py,r*Math.sin(a)]);
+      const angle=startingAngle+2*Math.PI*i/count;
+      points.push([radius*Math.cos(angle),py,radius*Math.sin(angle)]);
     }
   }else{
-    // Through both poles and the tapped position. This always produces a
-    // proper great circle. At the poles, choose the fixed E/W meridian.
-    const horizontalLength=Math.hypot(px,pz);
-    const hx=horizontalLength<1e-8?1:px/horizontalLength;
-    const hz=horizontalLength<1e-8?0:pz/horizontalLength;
-    // Parameter chosen so point[0] equals the tapped location (except exactly
-    // at the poles, where all meridians meet).
-    const start=Math.atan2(py,horizontalLength);
+    // مدار يومي: every point has the same declination:
+    //   dot(point,celestialPole) = dot(tap,celestialPole).
+    // Its circle plane is parallel to the actual celestial equator.
+    if(!celestialPole.every(Number.isFinite))return null;
+    const poleLength=Math.hypot(...celestialPole);
+    if(poleLength<1e-10)return null;
+    const nx=celestialPole[0]/poleLength;
+    const ny=celestialPole[1]/poleLength;
+    const nz=celestialPole[2]/poleLength;
+    const declinationSin=px*nx+py*ny+pz*nz;
+    const radialX=px-declinationSin*nx;
+    const radialY=py-declinationSin*ny;
+    const radialZ=pz-declinationSin*nz;
+    const radius=Math.hypot(radialX,radialY,radialZ);
+    // At the celestial poles this is a single point, not a full round.
+    if(radius<0.04)return null;
+    const ux=radialX/radius,uy=radialY/radius,uz=radialZ/radius;
+    // Unit tangent in the equatorial plane. Orient consistently around pole.
+    const vx=ny*uz-nz*uy;
+    const vy=nz*ux-nx*uz;
+    const vz=nx*uy-ny*ux;
     for(let i=0;i<count;i++){
-      const a=start+Math.PI*2*i/count;
-      points.push([hx*Math.cos(a),Math.sin(a),hz*Math.cos(a)]);
+      const angle=2*Math.PI*i/count;
+      const a=radius*Math.cos(angle),b=radius*Math.sin(angle);
+      points.push([
+        declinationSin*nx+a*ux+b*vx,
+        declinationSin*ny+a*uy+b*vy,
+        declinationSin*nz+a*uz+b*vz,
+      ]);
     }
   }
-  // Explicitly close with the exact first value so join/snapping and Save
-  // get one logically closed polyline without a numerical seam.
+  // Keep the same exact first/last coordinate for closed Join/Save semantics.
   points.push([...points[0]!] as Vector3Tuple);
   return points;
 }
 
-/** Sphere-surface anchor for the optional round label, at the tapped point,
- * rather than the opposite/back side of the full closed loop. */
-export function roundLabelAnchor(tap: Vector3Tuple): Vector3Tuple | null {
-  const distance=Math.hypot(...tap);
-  if(!Number.isFinite(distance)||distance<1e-10)return null;
-  return [tap[0]/distance,tap[1]/distance,tap[2]/distance];
+/** Place optional unboxed label at the teacher's tapped position. */
+export function roundLabelAnchor(tap:Vector3Tuple):Vector3Tuple|null{
+  const n=Math.hypot(...tap);
+  if(!Number.isFinite(n)||n<1e-10)return null;
+  return [tap[0]/n,tap[1]/n,tap[2]/n];
 }
