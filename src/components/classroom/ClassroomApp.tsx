@@ -426,11 +426,12 @@ function MarkLine({mark,view,showSphere,edit}:{mark:Mark;view:View;showSphere:bo
     })}
   </group>;
 }
-function Sphere({geometry,sky,lite,zenith,nadir,directions,seasons,marks,texts,pending,tool,color,view,cmd,showSphere,showNames,edit,draft,canOrbit,fullLock}:{
+function Sphere({geometry,sky,lite,zenith,nadir,directions,seasons,marks,texts,pending,tool,color,view,cmd,showSphere,showNames,edit,draft,canOrbit,fullLock,observer,showObserver}:{
  geometry:GeometryEntry[];sky:ReturnType<typeof computeSky>;lite:boolean;
  zenith:boolean;nadir:boolean;directions:boolean;seasons:number[];
  marks:Mark[];texts:TextAnnotation[];pending:Vec|null;tool:Tool;color:string;view:View;cmd:CameraCmd;showSphere:boolean;showNames:boolean;
  edit:Edit|null;draft:Vec[];canOrbit:boolean;fullLock:boolean;
+ observer:ObserverLocation;showObserver:boolean;
 }){
   // All tool positions are resolved once from stage-relative pointer coordinates.
   // The invisible sphere is visual-only here; stage handles click raycasting.
@@ -451,14 +452,19 @@ function Sphere({geometry,sky,lite,zenith,nadir,directions,seasons,marks,texts,p
       <mesh scale={1.001} raycast={()=>null}><sphereGeometry args={[1,32,24]}/>
         <meshBasicMaterial side={THREE.DoubleSide} color="#80a7cf" wireframe transparent opacity={0.07} depthWrite={false}/></mesh>
     </>}
+    <ClassroomEarth observer={observer} showObserver={showObserver} view={view}/>
     {geometry.map(entry=><ClassroomGeometryLayer key={entry.layer.id} entry={entry}
       view={view} showSphere={showSphere} showNames={showNames} lite={lite}/>)}
     {directions&&([
-      [V(0,0,-1.16),"N","North"],[V(0,0,1.16),"S","South"],
-      [V(1.16,0,0),"E","East"],[V(-1.16,0,0),"W","West"]
+      [observerFrame(observer).north.clone().multiplyScalar(1.16),"N","North"],
+      [observerFrame(observer).south.clone().multiplyScalar(1.16),"S","South"],
+      [observerFrame(observer).east.clone().multiplyScalar(1.16),"E","East"],
+      [observerFrame(observer).east.clone().multiplyScalar(-1.16),"W","West"]
     ] as const).map(([p,ar,en])=><Tag key={ar} p={p} ar={ar} en={en} view={view} showSphere={showSphere} color="#b8ddff"/>)}
-    {zenith&&<Tag p={V(0,1.18,0)} ar="سَمْتُ الرَّأْسِ" en="Zenith" showSphere={showSphere} color="#cfe8ff" view={view}/>}
-    {nadir&&<Tag p={V(0,-1.18,0)} ar="سَمْتُ الْقَدَمِ" en="Nadir" showSphere={showSphere} color="#cfe8ff" view={view}/>}
+    {zenith&&<Tag p={observerFrame(observer).up.clone().multiplyScalar(1.18)}
+      ar="سَمْتُ الرَّأْسِ" en="Zenith" showSphere={showSphere} color="#cfe8ff" view={view}/>}
+    {nadir&&<Tag p={observerFrame(observer).up.clone().multiplyScalar(-1.18)}
+      ar="سَمْتُ الْقَدَمِ" en="Nadir" showSphere={showSphere} color="#cfe8ff" view={view}/>} 
     {SEASONS.filter(s=>seasons.includes(s.longitude)).map(s=>{
       const p=sky.eclToLocal(s.longitude);
       return <group key={s.longitude}>
