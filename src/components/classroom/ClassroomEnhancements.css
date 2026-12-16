@@ -647,3 +647,85 @@
   .classroom-root.classroom-v2 .classroom-title .classroom-kicker{display:none;}
   .classroom-root.classroom-v2 .classroom-heading{font-size:11px;}
 }
+
+
+/* Observer teaching controls for the Earth at the centre of the sky. */
+.classroom-root.classroom-v2 .classroom-observer-section {
+  display:flex;
+  flex-direction:column;
+  gap:10px;
+}
+.classroom-root.classroom-v2 .classroom-observer-switch {
+  min-height:64px;
+  text-align:left;
+}
+.classroom-root.classroom-v2 .classroom-observer-switch span:nth-of-type(1) {
+  display:flex;
+  flex-direction:column;
+  gap:3px;
+  min-width:0;
+  flex:1;
+}
+.classroom-root.classroom-v2 .classroom-observer-switch strong {
+  font-size:12px;
+  font-weight:800;
+}
+.classroom-root.classroom-v2 .classroom-observer-switch small {
+  font-size:10px;
+  line-height:1.45;
+}
+.classroom-root.classroom-v2 .classroom-observer-coordinates {
+  display:grid;
+  grid-template-columns:1fr;
+  gap:12px;
+  padding:12px;
+  background:rgba(235,246,251,.70);
+  border:1px solid rgba(137,172,192,.38);
+  border-radius:11px;
+}
+.classroom-root.classroom-v2 .classroom-observer-coordinates label {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:8px;
+  color:#27445e;
+  font-size:11px;
+  font-weight:750;
+}
+.classroom-root.classroom-v2 .classroom-observer-coordinates output {
+  color:#26717a;
+  font-size:11px;
+  font-variant-numeric:tabular-nums;
+}
+.classroom-root.classroom-v2 .classroom-observer-coordinates input[type="range"] {
+  flex-basis:100%;
+  width:100%;
+  accent-color:#33808a;
+  min-height:24px;
+}
+.classroom-root.classroom-v2 .classroom-observer-footer {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  color:#53738c;
+  font-size:10px;
+  line-height:1.4;
+}
+.classroom-root.classroom-v2 .classroom-observer-footer button {
+  min-height:34px;
+  padding:6px 9px;
+  border:1px solid #a9c8d4;
+  border-radius:9px;
+  background:transparent;
+  color:#2d6575;
+  font-weight:750;
+  white-space:nowrap;
+  font-size:10px;
+  cursor:pointer;
+}
+.classroom-root.classroom-v2 .classroom-observer-section .classroom-feature-action:disabled {
+  opacity:.5;
+  cursor:not-allowed;
+}
