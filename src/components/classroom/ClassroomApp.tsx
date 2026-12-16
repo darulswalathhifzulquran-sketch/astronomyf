@@ -4,10 +4,10 @@ import { Html, Line, OrbitControls } from "@react-three/drei";
 import { Link } from "@tanstack/react-router";
 import * as THREE from "three";
 import type { OrbitControls as OrbitImpl } from "three-stdlib";
-import { ArrowLeft, Check, Compass, Eraser, Eye, EyeOff, Maximize2, MousePointer2, Palette, PenLine, RotateCcw, Ruler, Slash, Undo2, X, Shapes, Triangle, DraftingCompass, Redo2, Settings2, Gauge, Save, FolderOpen, FilePlus2, FileDown, FileUp, Link2, Type, Trash2, Pencil, Crosshair, Circle as CircleIcon, LockKeyhole, LockKeyholeOpen } from "lucide-react";
+import { ArrowLeft, Check, Compass, Eraser, Eye, EyeOff, Maximize2, MousePointer2, Palette, PenLine, RotateCcw, Ruler, Slash, Undo2, X, Shapes, Triangle, DraftingCompass, Redo2, Settings2, Gauge, Save, FolderOpen, FilePlus2, FileDown, FileUp, Link2, Type, Trash2, Pencil, Crosshair, Circle as CircleIcon, LockKeyhole, LockKeyholeOpen, UserRound, MapPin, Move3D } from "lucide-react";
 import { LAYERS, type LayerDef } from "@/data/layers";
 import { buildLayer } from "@/lib/astronomy/layerGeometry";
-import { computeSky, alignEquinoxesEastWest } from "@/lib/astronomy/sky";
+import { computeSky } from "@/lib/astronomy/sky";
 import { greatCircle, planeNormal, slerpArc, V } from "@/lib/astronomy/math";
 import { ClassroomInstrument, type RulerPose, type AngleDrawing } from "./ClassroomInstruments";
 import { ClassroomCompass, type CompassDrawing } from "./ClassroomCompass";
@@ -17,6 +17,12 @@ import { newProjectId, readProjects, writeProjects, type SavedProject } from "./
 import { centerAxisPaths, interpolate2, interpolate3, nearestProjectedSegment, perspectiveCorrectRatio } from "./joinGeometry";
 import { pickDrawnLine, pressHasMoved, type DrawnLineCandidate, type LinePick } from "./lineInteraction";
 import { sphericalRoundPoints, roundLabelAnchor, type CircleOrientation } from "./freeCircleGeometry";
+import { ClassroomEarth } from "./ClassroomEarth";
+import {
+  observerCelestialSky, observerFrame, referenceCelestialRotation,
+  earthObserverFromScreen, DEFAULT_OBSERVER, safeObserverLocation,
+  type ObserverLocation,
+} from "./observerGeometry";
 import { classroomLockPermissions } from "./classroomCameraLocks";
 import "./Classroom.css";
 import "./ClassroomEnhancements.css";
@@ -36,6 +42,7 @@ type ProjectData = {
   visible:string[]; zenith:boolean; nadir:boolean; directions:boolean; seasons:number[];
   showSphere:boolean; showNames:boolean; view:View; shape:boolean; placement:Place; circleRadius?:number; equatorLock?:boolean; // legacy import only, no longer applied
   color:string; width:number; marks:Mark[]; strokes:Stroke[]; texts:TextAnnotation[];
+  observer?:ObserverLocation; showObserver?:boolean;
 };
 function validProjectData(value:unknown):value is ProjectData {
   if(!value||typeof value!=="object")return false;
@@ -49,6 +56,11 @@ function validProjectData(value:unknown):value is ProjectData {
     typeof p.width==="number"&&p.width>=1&&p.width<=9&&
     (p.circleRadius===undefined||(typeof p.circleRadius==="number"&&p.circleRadius>=0.12&&p.circleRadius<=0.48))&&
     (p.equatorLock===undefined||typeof p.equatorLock==="boolean")&&
+    (p.showObserver===undefined||typeof p.showObserver==="boolean")&&
+    (p.observer===undefined||!!p.observer&&typeof p.observer==="object"&&
+      typeof p.observer.latitude==="number"&&Number.isFinite(p.observer.latitude)&&
+      Math.abs(p.observer.latitude)<=90&&typeof p.observer.longitude==="number"&&
+      Number.isFinite(p.observer.longitude)&&Math.abs(p.observer.longitude)<=180)&&
     Array.isArray(p.marks)&&p.marks.length<1000&&p.marks.every(m=>!!m&&typeof m.id==="string"&&
       typeof m.color==="string"&&/^#[0-9a-fA-F]{6}$/.test(m.color)&&
       typeof m.width==="number"&&m.width>=1&&m.width<=9&&
@@ -64,7 +76,7 @@ function validProjectData(value:unknown):value is ProjectData {
       /^#[0-9a-fA-F]{6}$/.test(x.color)&&typeof x.size==="number"&&x.size>=0.07&&x.size<=0.5&&
       typeof x.inside==="boolean"&&coord(x.position,3));
 }
-type Gesture = {pointer:number;kind:"screen"|"erase"|"free-line"|"edit"|"sphere"|"free-multi"|"hollow-pen"|"join"|"circle";x:number;y:number;startX:number;startY:number;dragged:boolean;guide:boolean};
+type Gesture = {pointer:number;kind:"screen"|"erase"|"free-line"|"edit"|"sphere"|"free-multi"|"hollow-pen"|"join"|"circle"|"observer";x:number;y:number;startX:number;startY:number;dragged:boolean;guide:boolean};
 type Edit = {id:string;endpoint:0|1;kind:"mark"|"stroke"};
 type LineMenu = {selection:LinePick;at:XY};
 type Hold = {pointer:number;start:XY;selection:LinePick;timer:number|null;
@@ -492,6 +504,10 @@ export function ClassroomApp(){
   const [view,setView]=useState<View>("outside");
   const [cmd,setCmd]=useState<CameraCmd>({number:0,dir:[0,0,1]});
   const [fullLock,setFullLock]=useState(false);
+  const [showObserver,setShowObserver]=useState(true);
+  const [observer,setObserver]=useState<ObserverLocation>({...DEFAULT_OBSERVER});
+  const [observerMoveMode,setObserverMoveMode]=useState(false);
+  const earthTapRef=useRef<{x:number;y:number;time:number}|null>(null);
 
   const [placement,setPlacement]=useState<Place>("inside");
   const [color,setColor]=useState("#51a1ff");
@@ -826,15 +842,28 @@ export function ClassroomApp(){
     }
   };
   // Shared by the scene and Join tool: compute only visible geometry once.
-  const classroomSky=useMemo(()=>alignEquinoxesEastWest(computeSky(SKY_DATE,0,75.8)),[]);
+  const celestialPhase=useMemo(()=>referenceCelestialRotation(SKY_DATE),[]);
+  const observerSky=useMemo(()=>observerCelestialSky(SKY_DATE,observer,celestialPhase),
+    [observer,celestialPhase]);
+  const classroomSky=observerSky.world;
+  const localSky=observerSky.local;
+  const observerBasis=observerSky.frame;
+  // All 30 existing astronomical great/small circles and angular arcs are
+  // calculated in the observer's current local frame, then placed in a
+  // single Earth-centred world frame. The sky's polar axis and star positions
+  // remain fixed while the observer's horizon/zenith/meridian change.
   const teachingGeometry=useMemo<GeometryEntry[]>(()=>GEOMETRY
     .filter(layer=>visible.includes(layer.id))
     .map(layer=>{
-      const geometry=buildLayer(layer.id,classroomSky);
-      const lines=geometry.lines.length?geometry.lines:
-        layer.num===9?[greatCircle(planeNormal(classroomSky.K,V(0,1,0)))]:[];
-      return {layer,lines,label:geometry.label};
-    }),[classroomSky,visible]);
+      const geometry=buildLayer(layer.id,localSky);
+      const localLines=geometry.lines.length?geometry.lines:
+        layer.num===9?[greatCircle(planeNormal(localSky.K,V(0,1,0)))]:[];
+      return {
+        layer,
+        lines:localLines.map(line=>line.map(p=>observerBasis.localToWorld(p))),
+        label:geometry.label?observerBasis.localToWorld(geometry.label):undefined,
+      };
+    }),[localSky,observerBasis,visible]);
   const joinAt=(pixel:XY)=>{
     const camera=cameraRef.current;
     if(!camera){setInfo("The 3D scene is still initializing.");return;}
