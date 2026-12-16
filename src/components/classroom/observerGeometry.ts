@@ -10,7 +10,8 @@ export const DEFAULT_OBSERVER:ObserverLocation={latitude:11,longitude:75.8};
 const NORTH_POLE=new THREE.Vector3(0,1,0);
 const REFERENCE_LONGITUDE=75.8;
 const clamp=(value:number,min:number,max:number)=>Math.min(max,Math.max(min,value));
-export const normalizeLongitude=(longitude:number)=>((longitude+180)%360+360)%360-180;
+export const normalizeLongitude=(longitude:number)=>
+  longitude>=-180&&longitude<180?longitude:((longitude+180)%360+360)%360-180;
 
 export function safeObserverLocation(o:ObserverLocation):ObserverLocation {
   return {
