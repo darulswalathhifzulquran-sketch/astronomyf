@@ -554,6 +554,48 @@ export function ClassroomApp(){
   };
   useEffect(()=>()=>cancelHold(),[]);
   const [marks,setMarks]=useState<Mark[]>([]);
+  const celestialPhase=useMemo(()=>referenceCelestialRotation(SKY_DATE),[]);
+  const observerSky=useMemo(()=>observerCelestialSky(SKY_DATE,observer,celestialPhase),
+    [observer,celestialPhase]);
+  const classroomSky=observerSky.world;
+  const localSky=observerSky.local;
+  const observerBasis=observerSky.frame;
+  // All 30 existing astronomical great/small circles and angular arcs are
+  // calculated in the observer's current local frame, then placed in a
+  // single Earth-centred world frame. The sky's polar axis and star positions
+  // remain fixed while the observer's horizon/zenith/meridian change.
+  const teachingGeometry=useMemo<GeometryEntry[]>(()=>GEOMETRY
+    .filter(layer=>visible.includes(layer.id))
+    .map(layer=>{
+      const geometry=buildLayer(layer.id,localSky);
+      const localLines=geometry.lines.length?geometry.lines:
+        layer.num===9?[greatCircle(planeNormal(localSky.K,V(0,1,0)))]:[];
+      return {
+        layer,
+        lines:localLines.map(line=>line.map(p=>observerBasis.localToWorld(p))),
+        label:geometry.label?observerBasis.localToWorld(geometry.label):undefined,
+      };
+    }),[localSky,observerBasis,visible]);
+  // Preserve each independently drawn Round as an observer-relative
+  // construction. On relocating the human, reproject local anchored rounds
+  // and the Center axes without changing the teacher's saved source marks.
+  // Undo/Redo and legacy project marks remain unmodified.
+  const sceneMarks=useMemo(()=>marks.map(mark=>{
+    if(mark.kind==="circle"&&mark.roundOrientation&&mark.observerLocalAnchor){
+      const points=sphericalRoundPoints(mark.observerLocalAnchor,mark.roundOrientation,
+        Math.max(48,mark.points.length-1),t(localSky.P));
+      if(!points)return mark;
+      return {...mark,
+        points:points.map(p=>t(observerBasis.localToWorld(new THREE.Vector3(...p)))),
+        anchorA:t(observerBasis.localToWorld(new THREE.Vector3(...mark.observerLocalAnchor))),
+      };
+    }
+    if(mark.id==="center-axis-horizontal"||mark.id==="center-axis-vertical"){
+      return {...mark,points:mark.points.map(p=>t(
+        observerBasis.localToWorld(new THREE.Vector3(...p))))};
+    }
+    return mark;
+  }),[marks,localSky.P,observerBasis]);
   const [texts,setTexts]=useState<TextAnnotation[]>([]);
   const [nameTask,setNameTask]=useState<NameTask|null>(null);
   const [nameDraft,setNameDraft]=useState("");
@@ -853,48 +895,6 @@ export function ClassroomApp(){
     }
   };
   // Shared by the scene and Join tool: compute only visible geometry once.
-  const celestialPhase=useMemo(()=>referenceCelestialRotation(SKY_DATE),[]);
-  const observerSky=useMemo(()=>observerCelestialSky(SKY_DATE,observer,celestialPhase),
-    [observer,celestialPhase]);
-  const classroomSky=observerSky.world;
-  const localSky=observerSky.local;
-  const observerBasis=observerSky.frame;
-  // All 30 existing astronomical great/small circles and angular arcs are
-  // calculated in the observer's current local frame, then placed in a
-  // single Earth-centred world frame. The sky's polar axis and star positions
-  // remain fixed while the observer's horizon/zenith/meridian change.
-  const teachingGeometry=useMemo<GeometryEntry[]>(()=>GEOMETRY
-    .filter(layer=>visible.includes(layer.id))
-    .map(layer=>{
-      const geometry=buildLayer(layer.id,localSky);
-      const localLines=geometry.lines.length?geometry.lines:
-        layer.num===9?[greatCircle(planeNormal(localSky.K,V(0,1,0)))]:[];
-      return {
-        layer,
-        lines:localLines.map(line=>line.map(p=>observerBasis.localToWorld(p))),
-        label:geometry.label?observerBasis.localToWorld(geometry.label):undefined,
-      };
-    }),[localSky,observerBasis,visible]);
-  // Preserve each independently drawn Round as an observer-relative
-  // construction. On relocating the human, reproject local anchored rounds
-  // and the Center axes without changing the teacher's saved source marks.
-  // Undo/Redo and legacy project marks remain unmodified.
-  const sceneMarks=useMemo(()=>marks.map(mark=>{
-    if(mark.kind==="circle"&&mark.roundOrientation&&mark.observerLocalAnchor){
-      const points=sphericalRoundPoints(mark.observerLocalAnchor,mark.roundOrientation,
-        Math.max(48,mark.points.length-1),t(localSky.P));
-      if(!points)return mark;
-      return {...mark,
-        points:points.map(p=>t(observerBasis.localToWorld(new THREE.Vector3(...p)))),
-        anchorA:t(observerBasis.localToWorld(new THREE.Vector3(...mark.observerLocalAnchor))),
-      };
-    }
-    if(mark.id==="center-axis-horizontal"||mark.id==="center-axis-vertical"){
-      return {...mark,points:mark.points.map(p=>t(
-        observerBasis.localToWorld(new THREE.Vector3(...p))))};
-    }
-    return mark;
-  }),[marks,localSky.P,observerBasis]);
   const joinAt=(pixel:XY)=>{
     const camera=cameraRef.current;
     if(!camera){setInfo("The 3D scene is still initializing.");return;}
@@ -920,7 +920,7 @@ export function ClassroomApp(){
         perspectiveCorrectRatio(hit.ratio,depthA,depthB))};
     };
     // Drawn 3D paths: any segment between the endpoints is selectable.
-    for(const mark of marks)test3D(mark.id,mark.points,mark.surface);
+    for(const mark of sceneMarks)test3D(mark.id,mark.points,mark.surface);
     // Whiteboard SVG paths: choose any part of the actual stroke, not just
     // its first or last vertex.
     for(const stroke of strokes){
@@ -1009,7 +1009,7 @@ export function ClassroomApp(){
   const selectDrawnLine=(pixel:XY,touch:boolean):LinePick|null=>{
     const [w,h]=stageSize,camera=cameraRef.current;
     const candidates:DrawnLineCandidate[]=[];
-    for(const mark of marks){
+    for(const mark of sceneMarks){
       if(!camera||mark.points.length<2)continue;
       const step=Math.max(1,Math.ceil(mark.points.length/480));
       const points=mark.points.filter((_,i)=>i%step===0||i===mark.points.length-1);
@@ -1050,7 +1050,7 @@ export function ClassroomApp(){
       }));
       return true;
     }
-    const mark=marks.find(line=>line.id===target.id);
+    const mark=sceneMarks.find(line=>line.id===target.id);
     if(!mark)return false;
     let point:Vec|null=null;
     if(mark.surface||Boolean(mark.anchorA&&mark.anchorB)){
