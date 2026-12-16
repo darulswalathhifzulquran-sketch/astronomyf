@@ -517,6 +517,7 @@ export function ClassroomApp(){
   const [observer,setObserver]=useState<ObserverLocation>({...DEFAULT_OBSERVER});
   const [observerMoveMode,setObserverMoveMode]=useState(false);
   const earthTapRef=useRef<{x:number;y:number;time:number}|null>(null);
+  const earthTouchRef=useRef<{pointer:number;x:number;y:number;moved:boolean}|null>(null);
 
   const [placement,setPlacement]=useState<Place>("inside");
   const [color,setColor]=useState("#51a1ff");
@@ -1157,11 +1158,14 @@ export function ClassroomApp(){
     if(fullLock)return;
     if((e.target as Element).closest(".classroom-instrument"))return;
     if(!e.isPrimary){
-      cancelHold();gesture.current=null;return;
+      cancelHold();gesture.current=null;earthTouchRef.current=null;return;
     }
     if(e.button!==0||gesture.current)return;
     const p=pixelFromClient(e.clientX,e.clientY);
     if(nameTask||lineMenu||circlePending)return;
+    if(e.pointerType!=="mouse"&&tool==="orbit"&&!observerMoveMode){
+      earthTouchRef.current={pointer:e.pointerId,x:p[0],y:p[1],moved:false};
+    }
     if(e.pointerType!=="mouse"&&tool==="orbit"&&!edit&&!observerMoveMode){
       const selection=selectDrawnLine(p,true);
       if(selection){
@@ -1213,6 +1217,12 @@ export function ClassroomApp(){
   const screenMove=(e:ReactPointerEvent<HTMLElement>)=>{
     if(fullLock)return;
     const p=pixelFromClient(e.clientX,e.clientY);
+    const earthTouch=earthTouchRef.current;
+    if(earthTouch?.pointer===e.pointerId&&
+      Math.hypot(p[0]-earthTouch.x,p[1]-earthTouch.y)>12){
+      earthTouch.moved=true;
+      earthTapRef.current=null;
+    }
     const holding=holdRef.current;
     if(holding&&holding.pointer===e.pointerId){
       e.preventDefault();e.stopPropagation();
@@ -1285,6 +1295,9 @@ export function ClassroomApp(){
   };
   const screenUp=(e:ReactPointerEvent<HTMLElement>)=>{
     if(fullLock)return;
+    const earthTouch=earthTouchRef.current?.pointer===e.pointerId
+      ?earthTouchRef.current:null;
+    if(earthTouch)earthTouchRef.current=null;
     const holding=holdRef.current;
     if(holding&&holding.pointer===e.pointerId){
       const dragged=holding.dragged;
@@ -1302,7 +1315,8 @@ export function ClassroomApp(){
     if(!g||g.pointer!==e.pointerId){
       // Android double-tap on the little Earth moves the observer too.
       if(e.pointerType!=="mouse"&&tool==="orbit"&&!fullLock&&!observerMoveMode
-         &&showObserver&&view==="outside"&&!nameTask&&!lineMenu){
+         &&showObserver&&view==="outside"&&!nameTask&&!lineMenu
+         &&earthTouch&&!earthTouch.moved){
         const pixel=pixelFromClient(e.clientX,e.clientY);
         const last=earthTapRef.current,now=Date.now();
         if(last&&now-last.time<430&&dist2([last.x,last.y],pixel)<30){
@@ -1374,6 +1388,7 @@ export function ClassroomApp(){
     if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);
   };
   const screenCancel=(e:ReactPointerEvent<HTMLElement>)=>{
+    if(earthTouchRef.current?.pointer===e.pointerId)earthTouchRef.current=null;
     if(holdRef.current?.pointer===e.pointerId)cancelHold();
     if(gesture.current?.pointer===e.pointerId){
       gesture.current=null;
