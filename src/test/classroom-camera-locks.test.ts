@@ -34,6 +34,6 @@ describe("Classroom navigation after removing Equator Camera",()=>{
     expect(src).toContain("toggleFullLock");
     // The new spherical diurnal round uses the SAME pole as the built-in
     // equator geometry, rather than a hard-coded local Zenith axis.
-    expect(src).toContain("sphericalRoundPoints(tap,orientation,lite?96:160,t(classroomSky.P))");
+    expect(src).toContain("sphericalRoundPoints(localTap,orientation,lite?96:160,t(localSky.P))");
   });
 });
