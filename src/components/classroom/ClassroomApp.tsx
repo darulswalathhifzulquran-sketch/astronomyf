@@ -824,13 +824,20 @@ export function ClassroomApp(){
     const camera=cameraRef.current,w=stageSize[0],h=stageSize[1];
     if(!camera)return;
     if(partial){
-      setMarks(old=>old.flatMap(mark=>cutMark(mark,p,camera,w,h,view,showSphere,16)));
+      setMarks(old=>old.flatMap(mark=>{
+        const rendered=sceneMarks.find(x=>x.id===mark.id)??mark;
+        const segments=cutMark(rendered,p,camera,w,h,view,showSphere,16);
+        if(segments.length===1&&segments[0]===rendered)return [mark];
+        // Once partially erased, a round becomes ordinary fixed pen strokes.
+        return segments.map(segment=>({...segment,roundOrientation:undefined,
+          observerLocalAnchor:undefined}));
+      }));
       setStrokes(old=>old.flatMap(stroke=>cutInk(stroke,p,w,h,16)));
       return;
     }
     let nearest=18;
     let selected:{id:string;kind:"mark"|"ink"}|null=null;
-    for(const mark of marks){
+    for(const mark of sceneMarks){
       const distance=markHit(mark,p,camera,w,h,view,showSphere);
       if(distance<nearest){nearest=distance;selected={id:mark.id,kind:"mark"};}
     }
@@ -842,7 +849,7 @@ export function ClassroomApp(){
     if(selected.kind==="mark")setMarks(old=>old.filter(x=>x.id!==selected!.id));
     else setStrokes(old=>old.filter(x=>x.id!==selected!.id));
     setInfo("Erased exactly the selected teacher-drawn line; astronomy circles remain.");
-  },[marks,strokes,stageSize,view,showSphere]);
+  },[sceneMarks,strokes,stageSize,view,showSphere]);
 
   const addFreePoint=(point:XY)=>{
     const px=(pos:XY)=>[pos[0]*stageSize[0],pos[1]*stageSize[1]] as XY;
@@ -1618,7 +1625,7 @@ export function ClassroomApp(){
         onCreated={({camera})=>{cameraRef.current=camera;}}>
         <Sphere geometry={teachingGeometry} sky={classroomSky} lite={lite}
           zenith={zenith} nadir={nadir} directions={directions} seasons={seasons}
-          marks={marks} texts={texts} pending={pending} tool={tool} color={color} view={view} cmd={cmd}
+          marks={sceneMarks} texts={texts} pending={pending} tool={tool} color={color} view={view} cmd={cmd}
           showSphere={showSphere} showNames={showNames} edit={edit} draft={hollowPenDraft}
           canOrbit={permissions.canOrbit&&!observerMoveMode} fullLock={fullLock}
           observer={observer} showObserver={showObserver}/>
