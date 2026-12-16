@@ -31,7 +31,8 @@ export function ClassroomEarth({observer,showObserver,view}:EarthProps){
       <meshBasicMaterial color="#c6ecfd" transparent opacity={0.08}
         depthWrite={false} depthTest={false}/>
     </mesh>
-    {showObserver&&<group position={up.clone().multiplyScalar(CLASSROOM_EARTH_RADIUS+0.006)}
+    {showObserver&&<group renderOrder={4}
+      position={up.clone().multiplyScalar(CLASSROOM_EARTH_RADIUS+0.006)}
       quaternion={orientation}>
       {/* A single surface-attached, upright observer with feet on Earth. */}
       <mesh raycast={()=>null} position={[0,0.009,0]}>
