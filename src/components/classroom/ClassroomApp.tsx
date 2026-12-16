@@ -1591,7 +1591,8 @@ export function ClassroomApp(){
           zenith={zenith} nadir={nadir} directions={directions} seasons={seasons}
           marks={marks} texts={texts} pending={pending} tool={tool} color={color} view={view} cmd={cmd}
           showSphere={showSphere} showNames={showNames} edit={edit} draft={hollowPenDraft}
-          canOrbit={permissions.canOrbit} fullLock={fullLock}/>
+          canOrbit={permissions.canOrbit&&!observerMoveMode} fullLock={fullLock}
+          observer={observer} showObserver={showObserver}/>
       </Canvas>
       <svg className="classroom-ink-layer" width="100%" height="100%"
         viewBox={"0 0 "+stageSize[0]+" "+stageSize[1]} preserveAspectRatio="none"
@@ -1709,7 +1710,7 @@ export function ClassroomApp(){
     <aside className="classroom-tools classroom-glass" inert={fullLock}
       aria-label="Whiteboard drawing tools">
       <div className="classroom-panel-head"><div><span className="classroom-overline">YOUR WORKSPACE</span>
-        <h2 className="classroom-tool-heading">Teaching tools</h2><p>Sketch · Measure · Explain</p></div><PenLine size={19}/></div>
+        <h2 className="classroom-tool-heading">Teaching tools</h2><p>Observe · Sketch · Measure · Explain</p></div><PenLine size={19}/></div>
       <div className="classroom-tool-section classroom-performance-section">
         <div className="classroom-section-title"><Gauge size={15}/> Android performance</div>
         <button className={"classroom-feature-action"+(lite?" on":"")}
@@ -1720,6 +1721,60 @@ export function ClassroomApp(){
           costly antialiasing and extra arc labels. All geometry and drawing tools
           remain usable. Use Select to rotate the sphere; other tools now capture
           touches without accidentally rotating it.</p>
+      </div>
+      <div className="classroom-tool-section classroom-observer-section">
+        <div className="classroom-section-title"><UserRound size={15}/> Earth &amp; Observer</div>
+        <button type="button" className="classroom-shape-button classroom-observer-switch"
+          aria-label={showObserver?"Hide the human observer":"Show the human observer"}
+          aria-pressed={showObserver}
+          onClick={()=>{setShowObserver(v=>!v);setObserverMoveMode(false);}}>
+          <UserRound size={18}/>
+          <span><strong>{showObserver?"Observer visible":"Observer hidden"}</strong>
+            <small>{showObserver?"Human standing on the central Earth":"Show the person to move the observation point"}</small>
+          </span>
+          <span className={"classroom-switch"+(showObserver?" on":"")}/>
+        </button>
+        <p className="classroom-hint">
+          The Earth stays at the centre. Double-click on the small Earth to move
+          the human anywhere on its surface. On Android, double-tap Earth or
+          choose Move Observer and tap once. Observer-dependent circles, horizon,
+          azimuth and qous are recalculated from the new location.
+        </p>
+        <button type="button"
+          className={"classroom-feature-action"+(observerMoveMode?" on":"")}
+          disabled={!showObserver}
+          aria-pressed={observerMoveMode}
+          onClick={()=>{
+            if(!observerMoveMode)chooseTool("orbit");
+            setObserverMoveMode(v=>!v);
+            setView("outside");
+            setInfo(observerMoveMode
+              ?"Observer placement cancelled."
+              :"Move Observer: tap your destination on the miniature Earth.");
+          }}>
+          <MapPin size={17}/> {observerMoveMode?"Move Observer ON · Tap Earth":"Move Observer · Tap Earth"}
+        </button>
+        <div className="classroom-observer-coordinates">
+          <label>Latitude <output>{observer.latitude.toFixed(1)}°</output>
+            <input type="range" min="-90" max="90" step="0.5"
+              value={observer.latitude} aria-label="Observer latitude"
+              onChange={e=>setObserver(old=>safeObserverLocation({
+                ...old,latitude:Number(e.target.value)}))}/>
+          </label>
+          <label>Longitude <output>{observer.longitude.toFixed(1)}°</output>
+            <input type="range" min="-180" max="180" step="0.5"
+              value={observer.longitude} aria-label="Observer longitude"
+              onChange={e=>setObserver(old=>safeObserverLocation({
+                ...old,longitude:Number(e.target.value)}))}/>
+          </label>
+        </div>
+        <div className="classroom-observer-footer">
+          <span>Earth-centred teaching model</span>
+          <button type="button" onClick={()=>{
+            setObserver({...DEFAULT_OBSERVER});setObserverMoveMode(false);
+            setInfo("Observer location reset. All reference circles recalculated.");
+          }}>Reset location</button>
+        </div>
       </div>
       <div className="classroom-tool-section classroom-project-section">
         <div className="classroom-section-title"><Save size={15}/> Classroom projects</div>
