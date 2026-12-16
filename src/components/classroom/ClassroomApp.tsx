@@ -32,7 +32,8 @@ type XY = [number,number];
 type Tool = "orbit" | "pen" | "line" | "ruler" | "eraser" | "triangle" | "protractor" | "join" | "text3d" | "circle";
 type Place = "inside" | "outside";
 type View = "outside" | "inside";
-type Mark = {id:string;points:Vec[];color:string;width:number;surface:boolean;inside:boolean;measure?:string|undefined;anchorA?:Vec|undefined;anchorB?:Vec|undefined;kind?:"pen"|"line"|"ruler"|"circle"|undefined;name?:string|undefined};
+type Mark = {id:string;points:Vec[];color:string;width:number;surface:boolean;inside:boolean;measure?:string|undefined;anchorA?:Vec|undefined;anchorB?:Vec|undefined;kind?:"pen"|"line"|"ruler"|"circle"|undefined;name?:string|undefined;
+  roundOrientation?:CircleOrientation|undefined;observerLocalAnchor?:Vec|undefined};
 type Stroke = {id:string;points:XY[];color:string;width:number;measure?:{x:number;y:number;label:string};name?:string|undefined};
 type Snapshot = {marks:Mark[];strokes:Stroke[];texts:TextAnnotation[]};
 type NameTask = {kind:"mark"|"stroke";ids:string[];index:number;editing:boolean};
@@ -66,7 +67,9 @@ function validProjectData(value:unknown):value is ProjectData {
       typeof m.width==="number"&&m.width>=1&&m.width<=9&&
       typeof m.surface==="boolean"&&typeof m.inside==="boolean"&&isValidStoredLineName(m.name)&&
       Array.isArray(m.points)&&m.points.length>=2&&m.points.length<2000&&m.points.every(v=>coord(v,3))&&
-      (!m.anchorA||coord(m.anchorA,3))&&(!m.anchorB||coord(m.anchorB,3)))&&
+      (!m.anchorA||coord(m.anchorA,3))&&(!m.anchorB||coord(m.anchorB,3))&&
+      (m.roundOrientation===undefined||m.roundOrientation==="horizontal"||m.roundOrientation==="vertical")&&
+      (m.observerLocalAnchor===undefined||coord(m.observerLocalAnchor,3)))&&
     Array.isArray(p.strokes)&&p.strokes.length<1000&&p.strokes.every(m=>!!m&&typeof m.id==="string"&&
       typeof m.color==="string"&&/^#[0-9a-fA-F]{6}$/.test(m.color)&&
       typeof m.width==="number"&&m.width>=1&&m.width<=9&&isValidStoredLineName(m.name)&&
@@ -872,6 +875,26 @@ export function ClassroomApp(){
         label:geometry.label?observerBasis.localToWorld(geometry.label):undefined,
       };
     }),[localSky,observerBasis,visible]);
+  // Preserve each independently drawn Round as an observer-relative
+  // construction. On relocating the human, reproject local anchored rounds
+  // and the Center axes without changing the teacher's saved source marks.
+  // Undo/Redo and legacy project marks remain unmodified.
+  const sceneMarks=useMemo(()=>marks.map(mark=>{
+    if(mark.kind==="circle"&&mark.roundOrientation&&mark.observerLocalAnchor){
+      const points=sphericalRoundPoints(mark.observerLocalAnchor,mark.roundOrientation,
+        Math.max(48,mark.points.length-1),t(localSky.P));
+      if(!points)return mark;
+      return {...mark,
+        points:points.map(p=>t(observerBasis.localToWorld(new THREE.Vector3(...p)))),
+        anchorA:t(observerBasis.localToWorld(new THREE.Vector3(...mark.observerLocalAnchor))),
+      };
+    }
+    if(mark.id==="center-axis-horizontal"||mark.id==="center-axis-vertical"){
+      return {...mark,points:mark.points.map(p=>t(
+        observerBasis.localToWorld(new THREE.Vector3(...p))))};
+    }
+    return mark;
+  }),[marks,localSky.P,observerBasis]);
   const joinAt=(pixel:XY)=>{
     const camera=cameraRef.current;
     if(!camera){setInfo("The 3D scene is still initializing.");return;}
@@ -1087,9 +1110,10 @@ export function ClassroomApp(){
   const finishSphericalRound=(orientation:CircleOrientation)=>{
     const tap=circlePending;
     if(!tap){setCirclePending(null);return;}
-    const points=sphericalRoundPoints(tap,orientation,lite?96:160,t(classroomSky.P));
+    const localTap=t(observerBasis.worldToLocal(new THREE.Vector3(...tap)));
+    const localPoints=sphericalRoundPoints(localTap,orientation,lite?96:160,t(localSky.P));
     setCirclePending(null);
-    if(!points){
+    if(!localPoints){
       setInfo("At the exact pole, a horizontal round has zero radius. Tap slightly lower on the sphere.");
       return;
     }
@@ -1097,9 +1121,12 @@ export function ClassroomApp(){
     const id=makeId();
     snapshot();
     setMarks(old=>[...old,{
-      id,points,color,width:Math.max(2,width),kind:"circle",
+      id,
+      points:localPoints.map(p=>t(observerBasis.localToWorld(new THREE.Vector3(...p)))),
+      color,width:Math.max(2,width),kind:"circle",
       surface:true,inside:view==="inside",
       anchorA:anchor??undefined,
+      roundOrientation:orientation,observerLocalAnchor:localTap,
     }]);
     requestLineNames("mark",[id]);
     setInfo(orientation==="horizontal"
