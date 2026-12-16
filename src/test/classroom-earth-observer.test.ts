@@ -3,6 +3,7 @@ import * as THREE from "three";
 import {observerCelestialSky,observerFrame,earthPointToObserver,safeObserverLocation,
   DEFAULT_OBSERVER,CLASSROOM_EARTH_RADIUS} from "../components/classroom/observerGeometry";
 import {buildLayer} from "../lib/astronomy/layerGeometry";
+import {sphericalRoundPoints} from "../components/classroom/freeCircleGeometry";
 import {EAST,ZENITH,NORTH,SOUTH} from "../lib/astronomy/math";
 const date=new Date("2026-03-20T12:00:00Z");
 const one=(x:THREE.Vector3)=>expect(x.length()).toBeCloseTo(1,9);
@@ -89,6 +90,33 @@ describe("Every observer-dependent round and qous responds to the human",()=>{
     const daySouth=buildLayer("26_day_arc",south.local);
     expect(dayNorth.measure).not.toEqual(daySouth.measure);
   });
+  it("reorients teacher-drawn horizon rounds and diurnal rounds with the relocated human",()=>{
+    const a=observerCelestialSky(date,{latitude:11,longitude:75.8});
+    const b=observerCelestialSky(date,{latitude:55,longitude:120});
+    const localTap:[number,number,number]=[.6,.8,0];
+    const aHorizontal=sphericalRoundPoints(localTap,"horizontal",96,
+      [a.local.P.x,a.local.P.y,a.local.P.z])!;
+    const bHorizontal=sphericalRoundPoints(localTap,"horizontal",96,
+      [b.local.P.x,b.local.P.y,b.local.P.z])!;
+    expect(aHorizontal.length).toBe(97);
+    expect(bHorizontal.length).toBe(97);
+    const aWorld=aHorizontal.map(p=>a.frame.localToWorld(new THREE.Vector3(...p)));
+    const bWorld=bHorizontal.map(p=>b.frame.localToWorld(new THREE.Vector3(...p)));
+    for(const pt of aWorld)expect(pt.dot(a.frame.up)).toBeCloseTo(.8,8);
+    for(const pt of bWorld)expect(pt.dot(b.frame.up)).toBeCloseTo(.8,8);
+    expect(aWorld[0]!.distanceTo(bWorld[0]!)).toBeGreaterThan(.3);
+    for(const sky of [a,b]){
+      const pp=sky.local.P;
+      const diurnal=sphericalRoundPoints(localTap,"vertical",96,
+        [pp.x,pp.y,pp.z])!;
+      const fixedDeclination=new THREE.Vector3(...localTap).dot(pp);
+      for(const point of diurnal){
+        const worldPoint=sky.frame.localToWorld(new THREE.Vector3(...point));
+        expect(worldPoint.dot(sky.world.P)).toBeCloseTo(fixedDeclination,8);
+      }
+    }
+  });
+
   it("starts near Kerala with Vernal/Autumn Equinox East/West in the teaching reference",()=>{
     const sky=skies[0]!;
     // Phase is globally constant. At the original reference longitude,
