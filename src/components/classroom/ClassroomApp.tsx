@@ -83,9 +83,9 @@ type Hold = {pointer:number;start:XY;selection:LinePick;timer:number|null;
   fired:boolean;cancelled:boolean;dragged:boolean};
 type CameraCmd = {number:number;dir:Vec};
 const SEASONS = [
-  {longitude:0,ar:"نُقْطَةُ الِاعْتِدَالِ الرَّبِيعِيِّ",en:"Vernal Equinox · East"},
+  {longitude:0,ar:"نُقْطَةُ الِاعْتِدَالِ الرَّبِيعِيِّ",en:"Vernal Equinox"},
   {longitude:90,ar:"الانقلاب الصيفي",en:"June Solstice"},
-  {longitude:180,ar:"نُقْطَةُ الِاعْتِدَالِ الْخَرِيفِيِّ",en:"Autumnal Equinox · West"},
+  {longitude:180,ar:"نُقْطَةُ الِاعْتِدَالِ الْخَرِيفِيِّ",en:"Autumnal Equinox"},
   {longitude:270,ar:"الانقلاب الشتوي",en:"December Solstice"},
 ] as const;
 const GREAT=LAYERS.filter(l=>l.group==="great").slice(0,10);
@@ -650,6 +650,7 @@ export function ClassroomApp(){
     // line names, history and projects are never touched by Full Lock.
     cancelHold();gesture.current=null;
     setLineMenu(null);setCirclePending(null);setEdit(null);
+    setObserverMoveMode(false);
     setNameTask(null);setNameDraft("");
     setJoinFrom(null);
     setPending(null);setPendingScreen(null);
@@ -661,6 +662,7 @@ export function ClassroomApp(){
   };
   const chooseTool=(next:Tool)=>{
     if(fullLock)return;
+    setObserverMoveMode(false);
     cancelHold();setLineMenu(null);setCirclePending(null);
     setTool(next);setPending(null);setPendingScreen(null);setPendingVertices([]);setPendingScreenVertices([]);setDrawing(null);setHollowPenDraft([]);hollowDraftRef.current=[];setEdit(null);setJoinFrom(null);
     setInfo(next==="orbit"?"Drag vertically N–S or horizontally E–W; scroll/pinch to zoom.":
@@ -1677,8 +1679,9 @@ export function ClassroomApp(){
         </div></div>
       <div className="classroom-circle-list">
         <p className="classroom-equinox-note" role="note" dir="auto">
-          نقطتا الاعتدال: Spring = East, Autumn = West.
-          Teaching alignment · all celestial circles, poles and arcs share this frame.
+          Earth-centred model · Observer position changes the horizon,
+          zenith, local circles and angular arcs. Equator and ecliptic
+          remain fixed celestial reference planes.
         </p>
         <h3 className="classroom-geometry-subhead">10 Great Circles</h3>{GREAT.map(l=><label key={l.id} className={"classroom-circle-row"+(visible.includes(l.id)?" active":"")}>
         <input type="checkbox" checked={visible.includes(l.id)}
