@@ -4,7 +4,7 @@ import { Html, Line, OrbitControls } from "@react-three/drei";
 import { Link } from "@tanstack/react-router";
 import * as THREE from "three";
 import type { OrbitControls as OrbitImpl } from "three-stdlib";
-import { ArrowLeft, Check, Compass, Eraser, Eye, EyeOff, Maximize2, MousePointer2, Palette, PenLine, RotateCcw, Ruler, Slash, Undo2, X, Shapes, Triangle, DraftingCompass, Redo2, Settings2, Gauge, Save, FolderOpen, FilePlus2, FileDown, FileUp, Link2, Type, Trash2, Pencil, Crosshair, Circle as CircleIcon, LockKeyhole, LockKeyholeOpen, UserRound, MapPin, Move3D } from "lucide-react";
+import { ArrowLeft, Check, Compass, Eraser, Eye, EyeOff, Maximize2, MousePointer2, Palette, PenLine, RotateCcw, Ruler, Slash, Undo2, X, Shapes, Triangle, DraftingCompass, Redo2, Settings2, Gauge, Save, FolderOpen, FilePlus2, FileDown, FileUp, Link2, Type, Trash2, Pencil, Crosshair, Circle as CircleIcon, LockKeyhole, LockKeyholeOpen, UserRound, MapPin } from "lucide-react";
 import { LAYERS, type LayerDef } from "@/data/layers";
 import { buildLayer } from "@/lib/astronomy/layerGeometry";
 import { computeSky } from "@/lib/astronomy/sky";
@@ -1785,6 +1785,7 @@ export function ClassroomApp(){
             if(!observerMoveMode)chooseTool("orbit");
             setObserverMoveMode(v=>!v);
             setView("outside");
+            setMobilePanel("none");
             setInfo(observerMoveMode
               ?"Observer placement cancelled."
               :"Move Observer: tap your destination on the miniature Earth.");
