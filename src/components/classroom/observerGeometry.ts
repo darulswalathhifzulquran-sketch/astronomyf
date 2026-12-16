@@ -53,7 +53,7 @@ export function earthPointToObserver(point:THREE.Vector3):ObserverLocation{
  * Do not run alignEquinoxesEastWest separately for each observer: that would
  * erroneously drag the ecliptic and stars along with the movable human.
  */
-function fixedCelestialRotation(date:Date):THREE.Quaternion{
+export function referenceCelestialRotation(date:Date):THREE.Quaternion{
   const ref={latitude:0,longitude:REFERENCE_LONGITUDE};
   const f=observerFrame(ref);
   const raw=computeSky(date,ref.latitude,ref.longitude);
@@ -67,7 +67,7 @@ function fixedCelestialRotation(date:Date):THREE.Quaternion{
 export function observerCelestialSky(date:Date,location:ObserverLocation,phase?:THREE.Quaternion){
   const locationSafe=safeObserverLocation(location);
   const frame=observerFrame(locationSafe);
-  const rotation=phase??fixedCelestialRotation(date);
+  const rotation=phase??referenceCelestialRotation(date);
   const source=computeSky(date,locationSafe.latitude,locationSafe.longitude);
   // Roundtrip through the fixed world frame when rotating celestial vectors:
   // P and observer meridian-Q are local/earth-fixed and must NOT be phased.
@@ -89,4 +89,20 @@ export function observerCelestialSky(date:Date,location:ObserverLocation,phase?:
     eclToLocal:(l,b=0)=>frame.localToWorld(local.eclToLocal(l,b)),
   };
   return {location:locationSafe,frame,local,world};
+}
+
+/** Ray-cast the actual small Earth, not the outer celestial sphere. Used
+ * for double-click, mobile double-tap and the Move Observer pick mode. */
+export function earthObserverFromScreen(
+  x:number,y:number,width:number,height:number,camera:THREE.Camera,
+):ObserverLocation|null{
+  if(width<=0||height<=0||x<0||x>width||y<0||y>height)return null;
+  camera.updateMatrixWorld();
+  const ray=new THREE.Raycaster();
+  ray.setFromCamera(new THREE.Vector2(x/width*2-1,1-y/height*2),camera);
+  const p=ray.ray.intersectSphere(
+    new THREE.Sphere(new THREE.Vector3(0,0,0),CLASSROOM_EARTH_RADIUS),
+    new THREE.Vector3(),
+  );
+  return p?earthPointToObserver(p):null;
 }
