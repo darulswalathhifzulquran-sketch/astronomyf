@@ -1104,6 +1104,19 @@ export function ClassroomApp(){
       ?"Full horizontal round drawn on the sphere at the tapped height. Name it or skip."
       :"Full diurnal round (مدار يومي) drawn through your point, parallel to the celestial equator. Name it or skip.");
   };
+  const moveObserverAtPixel=(pixel:XY):boolean=>{
+    if(view!=="outside"||!showObserver)return false;
+    const camera=cameraRef.current;
+    if(!camera)return false;
+    const location=earthObserverFromScreen(
+      pixel[0],pixel[1],stageSize[0],stageSize[1],camera);
+    if(!location)return false;
+    setObserver(location);
+    setObserverMoveMode(false);
+    setInfo("Observer moved to "+location.latitude.toFixed(1)+"° latitude, "
+      +location.longitude.toFixed(1)+"° longitude. Horizon, rounds and qous recalculated.");
+    return true;
+  };
   const screenDown=(e:ReactPointerEvent<HTMLElement>)=>{
     if(fullLock)return;
     if((e.target as Element).closest(".classroom-instrument"))return;
@@ -1113,7 +1126,7 @@ export function ClassroomApp(){
     if(e.button!==0||gesture.current)return;
     const p=pixelFromClient(e.clientX,e.clientY);
     if(nameTask||lineMenu||circlePending)return;
-    if(e.pointerType!=="mouse"&&tool==="orbit"&&!edit){
+    if(e.pointerType!=="mouse"&&tool==="orbit"&&!edit&&!observerMoveMode){
       const selection=selectDrawnLine(p,true);
       if(selection){
         e.preventDefault();e.stopPropagation();
@@ -1133,7 +1146,8 @@ export function ClassroomApp(){
     }
     const snap=(tool==="pen"||tool==="line")?guided(p):null;
     const useRuler=Boolean(snap);
-    const kind:Gesture["kind"]|null=tool==="circle"?"circle":
+    const kind:Gesture["kind"]|null=observerMoveMode&&tool==="orbit"?"observer":
+      tool==="circle"?"circle":
       tool==="join"?"join":
       tool==="text3d"?"sphere":
       edit?"edit":
@@ -1189,6 +1203,7 @@ export function ClassroomApp(){
     const movement=Math.hypot(p[0]-g.startX,p[1]-g.startY);
     if(movement>6)g.dragged=true;
     if(g.kind==="sphere")return;
+    if(g.kind==="observer"){e.stopPropagation();return;}
     e.stopPropagation();
     if(g.kind==="screen"){
       const previous:XY=[g.x,g.y],steps=Math.max(1,Math.ceil(dist2(previous,p)/4));
@@ -1248,7 +1263,23 @@ export function ClassroomApp(){
       return;
     }
     const g=gesture.current;
-    if(!g||g.pointer!==e.pointerId)return;
+    if(!g||g.pointer!==e.pointerId){
+      // Android double-tap on the little Earth moves the observer too.
+      if(e.pointerType!=="mouse"&&tool==="orbit"&&!fullLock&&!observerMoveMode
+         &&showObserver&&view==="outside"&&!nameTask&&!lineMenu){
+        const pixel=pixelFromClient(e.clientX,e.clientY);
+        const last=earthTapRef.current,now=Date.now();
+        if(last&&now-last.time<430&&dist2([last.x,last.y],pixel)<30){
+          earthTapRef.current=null;
+          if(moveObserverAtPixel(pixel)){
+            e.preventDefault();e.stopPropagation();
+          }
+        }else{
+          earthTapRef.current={x:pixel[0],y:pixel[1],time:now};
+        }
+      }
+      return;
+    }
     const p=pixelFromClient(e.clientX,e.clientY);
     if(g.kind==="sphere"){
       if(!g.dragged&&!edit){
@@ -1259,7 +1290,10 @@ export function ClassroomApp(){
       return;
     }
     e.stopPropagation();
-    if(g.kind==="circle"){
+    if(g.kind==="observer"){
+      if(!moveObserverAtPixel(p))
+        setInfo("Move Observer: tap directly on the small Earth surface. You can also use the latitude/longitude sliders.");
+    }else if(g.kind==="circle"){
       if(!g.dragged){
         const tap=sphereFromPixel(p);
         if(tap){
@@ -1315,6 +1349,12 @@ export function ClassroomApp(){
     // Select mode prevents double clicks from creating or erasing drawings.
     if(tool!=="orbit"||nameTask||lineMenu)return;
     const pixel=pixelFromClient(e.clientX,e.clientY);
+    // Double-clicking on Earth takes precedence over line edit because the
+    // user explicitly picked the Earth surface to move the miniature human.
+    if(showObserver&&moveObserverAtPixel(pixel)){
+      e.preventDefault();e.stopPropagation();
+      return;
+    }
     const selection=selectDrawnLine(pixel,false);
     if(!selection)return;
     e.preventDefault();e.stopPropagation();
@@ -1418,11 +1458,15 @@ export function ClassroomApp(){
   };
 
   const captureProject=():ProjectData=>({visible,zenith,nadir,directions,seasons,showSphere,showNames,
-    view,shape,placement,color,width,marks,strokes,texts});
+    view,shape,placement,color,width,marks,strokes,texts,
+    observer,showObserver});
   const applyProject=(data:ProjectData)=>{
     setVisible(data.visible);setZenith(data.zenith);setNadir(data.nadir);setDirections(data.directions);
     setSeasons(data.seasons);setShowSphere(data.showSphere);setShowNames(data.showNames);
     setView(data.view); // legacy equatorLock is ignored when reading older projects
+    setObserver(safeObserverLocation(data.observer??DEFAULT_OBSERVER));
+    setShowObserver(data.showObserver??true);
+    setObserverMoveMode(false);
     setShape(data.shape);setPlacement(data.placement);
     setColor(data.color);setHexDraft(data.color);setWidth(data.width);setCirclePending(null);
     cancelHold();setLineMenu(null);setEdit(null);
@@ -1504,6 +1548,7 @@ export function ClassroomApp(){
     setVisible(DEFAULT_VISIBLE);setSeasons(SEASONS.map(x=>x.longitude));
     setZenith(true);setNadir(true);setDirections(true);setShowSphere(true);setShowNames(true);
     setShape(true);setPlacement("inside");setView("outside");setCirclePending(null);
+    setObserver({...DEFAULT_OBSERVER});setShowObserver(true);setObserverMoveMode(false);
     setCmd(old=>({number:old.number+1,dir:[0,0,1]}));
     chooseTool("orbit");setActiveProjectId(null);setSelectedProjectId("");
     setProjectName("Untitled Classroom");setInfo("New classroom project ready.");
@@ -1879,7 +1924,9 @@ export function ClassroomApp(){
       <div className="classroom-actions">
         <button onClick={undo} disabled={!edit&&!pending&&!pendingScreen&&!pendingVertices.length&&!pendingScreenVertices.length&&!history.length}><Undo2 size={15}/> Undo</button>
         <button onClick={clear} disabled={!pending&&!pendingScreen&&!pendingVertices.length&&!pendingScreenVertices.length&&marks.length===0&&strokes.length===0&&texts.length===0}><Eraser size={15}/> Clear</button>
-        <button onClick={()=>{cancelHold();setLineMenu(null);setCirclePending(null);setNameTask(null);setSelectedLineKey("");setNameDraft("");setMarks([]);setStrokes([]);setTexts([]);setJoinFrom(null);setHistory([]);setFuture([]);setCompassVisible(false);setPending(null);setPendingScreen(null);setPendingVertices([]);setPendingScreenVertices([]);setEdit(null);setShowSphere(true);setShowNames(true);setRulerVisible(false);setProtractorVisible(false);setVisible(DEFAULT_VISIBLE);setSeasons(SEASONS.map(s=>s.longitude));setZenith(true);setNadir(true);setDirections(true);setView("outside");setCmd(old=>({number:old.number+1,dir:[0,0,1]}));setShape(true);chooseTool("orbit");}}><RotateCcw size={15}/> Reset</button>
+        <button onClick={()=>{cancelHold();setLineMenu(null);setCirclePending(null);setNameTask(null);setSelectedLineKey("");setNameDraft("");setMarks([]);setStrokes([]);setTexts([]);setJoinFrom(null);setHistory([]);setFuture([]);setCompassVisible(false);setPending(null);setPendingScreen(null);setPendingVertices([]);setPendingScreenVertices([]);setEdit(null);setShowSphere(true);setShowNames(true);setRulerVisible(false);setProtractorVisible(false);setVisible(DEFAULT_VISIBLE);setSeasons(SEASONS.map(s=>s.longitude));setZenith(true);setNadir(true);setDirections(true);setView("outside");setCmd(old=>({number:old.number+1,dir:[0,0,1]}));
+          setObserver({...DEFAULT_OBSERVER});setShowObserver(true);setObserverMoveMode(false);
+          setShape(true);chooseTool("orbit");}}><RotateCcw size={15}/> Reset</button>
       </div>
     </aside>
     {edit&&!nameTask&&<div className="classroom-endpoint-banner" role="status">
