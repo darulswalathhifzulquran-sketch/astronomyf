@@ -38,6 +38,20 @@ export function observerFrame(location:ObserverLocation){
   return {up,east,north,south,localToWorld,worldToLocal};
 }
 
+/** Actual tangent compass directions, used by BOTH labels and camera
+ * presets. Never swap visual N/E strings without updating their geometry:
+ * equator and horizon meet at the true East/West compass positions.
+ */
+export function observerCompassPositions(location:ObserverLocation){
+  const frame=observerFrame(location);
+  return [
+    {name:"N",label:"North",direction:frame.north},
+    {name:"S",label:"South",direction:frame.south},
+    {name:"E",label:"East",direction:frame.east},
+    {name:"W",label:"West",direction:frame.east.clone().negate()},
+  ] as const;
+}
+
 export function earthPointToObserver(point:THREE.Vector3):ObserverLocation{
   if(!Number.isFinite(point.lengthSq())||point.lengthSq()<1e-12)
     return {...DEFAULT_OBSERVER};

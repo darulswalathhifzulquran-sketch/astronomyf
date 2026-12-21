@@ -4,7 +4,7 @@ import { Html, Line, OrbitControls } from "@react-three/drei";
 import { Link } from "@tanstack/react-router";
 import * as THREE from "three";
 import type { OrbitControls as OrbitImpl } from "three-stdlib";
-import { ArrowLeft, Check, Compass, Eraser, Eye, EyeOff, Maximize2, MousePointer2, Palette, PenLine, RotateCcw, Ruler, Slash, Undo2, X, Shapes, Triangle, DraftingCompass, Redo2, Settings2, Gauge, Save, FolderOpen, FilePlus2, FileDown, FileUp, Link2, Type, Trash2, Pencil, Crosshair, Circle as CircleIcon, LockKeyhole, LockKeyholeOpen, UserRound, MapPin } from "lucide-react";
+import { ArrowLeft, Check, Compass, Eraser, Eye, EyeOff, Maximize2, MousePointer2, Palette, PenLine, RotateCcw, Ruler, Slash, Undo2, X, Shapes, Triangle, DraftingCompass, Redo2, Settings2, Gauge, Save, FolderOpen, FilePlus2, FileDown, FileUp, Link2, Type, Trash2, Pencil, Crosshair, Circle as CircleIcon, LockKeyhole, LockKeyholeOpen, UserRound, MapPin, Play, Pause } from "lucide-react";
 import { LAYERS, type LayerDef } from "@/data/layers";
 import { buildLayer } from "@/lib/astronomy/layerGeometry";
 import { computeSky } from "@/lib/astronomy/sky";
@@ -19,11 +19,12 @@ import { pickDrawnLine, pressHasMoved, type DrawnLineCandidate, type LinePick } 
 import { sphericalRoundPoints, roundLabelAnchor, type CircleOrientation } from "./freeCircleGeometry";
 import { ClassroomEarth } from "./ClassroomEarth";
 import {
-  observerCelestialSky, observerFrame, referenceCelestialRotation,
+  observerCelestialSky, observerFrame, observerCompassPositions, referenceCelestialRotation,
   earthObserverFromScreen, DEFAULT_OBSERVER, safeObserverLocation,
   type ObserverLocation,
 } from "./observerGeometry";
 import { classroomLockPermissions } from "./classroomCameraLocks";
+import {apparentSkyPhase,westwardMotionTangent,nextSkyMotionDegrees} from "./celestialMotion";
 import "./Classroom.css";
 import "./ClassroomEnhancements.css";
 
@@ -43,7 +44,7 @@ type ProjectData = {
   visible:string[]; zenith:boolean; nadir:boolean; directions:boolean; seasons:number[];
   showSphere:boolean; showNames:boolean; view:View; shape:boolean; placement:Place; circleRadius?:number; equatorLock?:boolean; // legacy import only, no longer applied
   color:string; width:number; marks:Mark[]; strokes:Stroke[]; texts:TextAnnotation[];
-  observer?:ObserverLocation; showObserver?:boolean;
+  observer?:ObserverLocation; showObserver?:boolean; diurnalDegrees?:number;
 };
 function validProjectData(value:unknown):value is ProjectData {
   if(!value||typeof value!=="object")return false;
@@ -58,6 +59,8 @@ function validProjectData(value:unknown):value is ProjectData {
     (p.circleRadius===undefined||(typeof p.circleRadius==="number"&&p.circleRadius>=0.12&&p.circleRadius<=0.48))&&
     (p.equatorLock===undefined||typeof p.equatorLock==="boolean")&&
     (p.showObserver===undefined||typeof p.showObserver==="boolean")&&
+    (p.diurnalDegrees===undefined||(typeof p.diurnalDegrees==="number"&&
+      Number.isFinite(p.diurnalDegrees)&&p.diurnalDegrees>=0&&p.diurnalDegrees<=360))&&
     (p.observer===undefined||!!p.observer&&typeof p.observer==="object"&&
       typeof p.observer.latitude==="number"&&Number.isFinite(p.observer.latitude)&&
       Math.abs(p.observer.latitude)<=90&&typeof p.observer.longitude==="number"&&
@@ -429,12 +432,38 @@ function MarkLine({mark,view,showSphere,edit}:{mark:Mark;view:View;showSphere:bo
     })}
   </group>;
 }
-function Sphere({geometry,sky,lite,zenith,nadir,directions,seasons,marks,texts,pending,tool,color,view,cmd,showSphere,showNames,edit,draft,canOrbit,fullLock,observer,showObserver}:{
+/** Small moving tracer + tangent arrow shows East→West on a sky ring.
+ * Equator's circular locus stays fixed under axial rotation, even though
+ * individual equatorial positions really do move westward.
+ */
+function SkyMotionTracer({point,pole,color}:{point:THREE.Vector3;pole:THREE.Vector3;color:string;}){
+  const tangent=westwardMotionTangent(point,pole);
+  const base=point.clone().normalize();
+  if(tangent.lengthSq()<.5)return null;
+  const at=(amount:number)=>base.clone().addScaledVector(tangent,amount)
+    .normalize().multiplyScalar(1.038);
+  const tip=at(.084),tail=at(-.073),headBase=at(.041);
+  const sideways=new THREE.Vector3().crossVectors(base,tangent).normalize();
+  const wing1=headBase.clone().addScaledVector(sideways,.027).normalize().multiplyScalar(1.038);
+  const wing2=headBase.clone().addScaledVector(sideways,-.027).normalize().multiplyScalar(1.038);
+  return <group>
+    <mesh position={tail} raycast={()=>null}>
+      <sphereGeometry args={[.020,12,10]}/>
+      <meshBasicMaterial color={color} depthWrite={false} depthTest/>
+    </mesh>
+    <Line points={[tail,tip]} color={color} lineWidth={2.5}
+      depthWrite={false} depthTest raycast={()=>null}/>
+    <Line points={[wing1,tip,wing2]} color={color} lineWidth={2.5}
+      depthWrite={false} depthTest raycast={()=>null}/>
+  </group>;
+}
+function Sphere({geometry,sky,lite,zenith,nadir,directions,seasons,marks,texts,pending,tool,color,view,cmd,showSphere,showNames,edit,draft,canOrbit,fullLock,observer,showObserver,showEquatorMotion,showEclipticMotion}:{
  geometry:GeometryEntry[];sky:ReturnType<typeof computeSky>;lite:boolean;
  zenith:boolean;nadir:boolean;directions:boolean;seasons:number[];
  marks:Mark[];texts:TextAnnotation[];pending:Vec|null;tool:Tool;color:string;view:View;cmd:CameraCmd;showSphere:boolean;showNames:boolean;
  edit:Edit|null;draft:Vec[];canOrbit:boolean;fullLock:boolean;
  observer:ObserverLocation;showObserver:boolean;
+ showEquatorMotion:boolean;showEclipticMotion:boolean;
 }){
   // All tool positions are resolved once from stage-relative pointer coordinates.
   // The invisible sphere is visual-only here; stage handles click raycasting.
@@ -458,12 +487,13 @@ function Sphere({geometry,sky,lite,zenith,nadir,directions,seasons,marks,texts,p
     <ClassroomEarth observer={observer} showObserver={showObserver} view={view}/>
     {geometry.map(entry=><ClassroomGeometryLayer key={entry.layer.id} entry={entry}
       view={view} showSphere={showSphere} showNames={showNames} lite={lite}/>)}
-    {directions&&([
-      [observerFrame(observer).north.clone().multiplyScalar(1.16),"E","East"],
-      [observerFrame(observer).south.clone().multiplyScalar(1.16),"W","West"],
-      [observerFrame(observer).east.clone().multiplyScalar(1.16),"N","North"],
-      [observerFrame(observer).east.clone().multiplyScalar(-1.16),"S","South"]
-    ] as const).map(([p,ar,en])=><Tag key={ar} p={p} ar={ar} en={en} view={view} showSphere={showSphere} color="#b8ddff"/>)}
+    {showEquatorMotion&&<SkyMotionTracer point={sky.eclToLocal(0)} pole={sky.P}
+      color="#f5c542"/>}
+    {showEclipticMotion&&<SkyMotionTracer point={sky.eclToLocal(90)} pole={sky.P}
+      color="#ff5d5d"/>}
+    {directions&&observerCompassPositions(observer).map(c=><Tag key={c.name}
+      p={c.direction.clone().multiplyScalar(1.16)} ar={c.name} en={c.label}
+      view={view} showSphere={showSphere} color="#b8ddff"/>)}
     {zenith&&<Tag p={observerFrame(observer).up.clone().multiplyScalar(1.18)}
       ar="سَمْتُ الرَّأْسِ" en="Zenith" showSphere={showSphere} color="#cfe8ff" view={view}/>}
     {nadir&&<Tag p={observerFrame(observer).up.clone().multiplyScalar(-1.18)}
@@ -513,6 +543,20 @@ export function ClassroomApp(){
   const [view,setView]=useState<View>("outside");
   const [cmd,setCmd]=useState<CameraCmd>({number:0,dir:[0,0,1]});
   const [fullLock,setFullLock]=useState(false);
+  const [diurnalDegrees,setDiurnalDegrees]=useState(0);
+  const [diurnalPlaying,setDiurnalPlaying]=useState(false);
+  // Replay the apparent daily east-to-west motion in a deliberately
+  // economical ~8 fps mode; the canvas otherwise stays demand-driven.
+  useEffect(()=>{
+    if(!diurnalPlaying||fullLock)return;
+    let previous=Date.now();
+    const id=window.setInterval(()=>{
+      const now=Date.now(),elapsed=now-previous;
+      previous=now;
+      setDiurnalDegrees(deg=>nextSkyMotionDegrees(deg,elapsed));
+    },120);
+    return ()=>window.clearInterval(id);
+  },[diurnalPlaying,fullLock]);
   const [showObserver,setShowObserver]=useState(true);
   const [observer,setObserver]=useState<ObserverLocation>({...DEFAULT_OBSERVER});
   const [observerMoveMode,setObserverMoveMode]=useState(false);
@@ -556,8 +600,11 @@ export function ClassroomApp(){
   useEffect(()=>()=>cancelHold(),[]);
   const [marks,setMarks]=useState<Mark[]>([]);
   const celestialPhase=useMemo(()=>referenceCelestialRotation(SKY_DATE),[]);
-  const observerSky=useMemo(()=>observerCelestialSky(SKY_DATE,observer,celestialPhase),
-    [observer,celestialPhase]);
+  const currentSkyPhase=useMemo(
+    ()=>apparentSkyPhase(celestialPhase,diurnalDegrees),
+    [celestialPhase,diurnalDegrees]);
+  const observerSky=useMemo(()=>observerCelestialSky(SKY_DATE,observer,currentSkyPhase),
+    [observer,currentSkyPhase]);
   const classroomSky=observerSky.world;
   const localSky=observerSky.local;
   const observerBasis=observerSky.frame;
@@ -703,6 +750,7 @@ export function ClassroomApp(){
     setPendingVertices([]);setPendingScreenVertices([]);
     setDrawing(null);setHollowPenDraft([]);hollowDraftRef.current=[];
     setMobilePanel("none");
+    setDiurnalPlaying(false);
     setFullLock(true);
     setInfo("FULL LOCK ON — editing, drawing, line movement and camera controls are frozen. Use Unlock in the header.");
   };
@@ -1510,7 +1558,7 @@ export function ClassroomApp(){
 
   const captureProject=():ProjectData=>({visible,zenith,nadir,directions,seasons,showSphere,showNames,
     view,shape,placement,color,width,marks,strokes,texts,
-    observer,showObserver});
+    observer,showObserver,diurnalDegrees});
   const applyProject=(data:ProjectData)=>{
     setVisible(data.visible);setZenith(data.zenith);setNadir(data.nadir);setDirections(data.directions);
     setSeasons(data.seasons);setShowSphere(data.showSphere);setShowNames(data.showNames);
@@ -1518,6 +1566,8 @@ export function ClassroomApp(){
     setObserver(safeObserverLocation(data.observer??DEFAULT_OBSERVER));
     setShowObserver(data.showObserver??true);
     setObserverMoveMode(false);
+    setDiurnalPlaying(false);
+    setDiurnalDegrees(data.diurnalDegrees??0);
     setShape(data.shape);setPlacement(data.placement);
     setColor(data.color);setHexDraft(data.color);setWidth(data.width);setCirclePending(null);
     cancelHold();setLineMenu(null);setEdit(null);
@@ -1600,6 +1650,7 @@ export function ClassroomApp(){
     setZenith(true);setNadir(true);setDirections(true);setShowSphere(true);setShowNames(true);
     setShape(true);setPlacement("inside");setView("outside");setCirclePending(null);
     setObserver({...DEFAULT_OBSERVER});setShowObserver(true);setObserverMoveMode(false);
+    setDiurnalPlaying(false);setDiurnalDegrees(0);
     setCmd(old=>({number:old.number+1,dir:[0,0,1]}));
     chooseTool("orbit");setActiveProjectId(null);setSelectedProjectId("");
     setProjectName("Untitled Classroom");setInfo("New classroom project ready.");
@@ -1643,7 +1694,9 @@ export function ClassroomApp(){
           marks={sceneMarks} texts={texts} pending={pending} tool={tool} color={color} view={view} cmd={cmd}
           showSphere={showSphere} showNames={showNames} edit={edit} draft={hollowPenDraft}
           canOrbit={permissions.canOrbit&&!observerMoveMode} fullLock={fullLock}
-          observer={observer} showObserver={showObserver}/>
+          observer={observer} showObserver={showObserver}
+          showEquatorMotion={visible.includes("01_equator")}
+          showEclipticMotion={visible.includes("02_ecliptic")}/>
       </Canvas>
       <svg className="classroom-ink-layer" width="100%" height="100%"
         viewBox={"0 0 "+stageSize[0]+" "+stageSize[1]} preserveAspectRatio="none"
@@ -1962,6 +2015,42 @@ export function ClassroomApp(){
         </button>
         <p className="classroom-hint">Shape ON: Pen and Line follow the ball skin. Shape OFF: outside = flat ink; inside = 3D straight chords, not surface arcs. A ruler guides pen strokes into a precise straight line.</p>
       </div>
+      <div className="classroom-tool-section classroom-diurnal-motion-section">
+        <div className="classroom-section-title"><RotateCcw size={15}/> Daily East–West Motion</div>
+        <p className="classroom-hint" dir="auto">
+          مُعَدِّلُ النَّهَارِ &amp; مِنْطَقَةُ الْبُرُوجِ · The apparent
+          celestial sky travels East → West around Earth's polar axis.
+          The Equator stays a full great circle while points along it move;
+          the Ecliptic keeps its 23.4° tilt. Observer, Earth and local horizon stay fixed.
+        </p>
+        <div className="classroom-diurnal-controls">
+          <button type="button" className={diurnalPlaying?"playing":""}
+            aria-pressed={diurnalPlaying} disabled={fullLock}
+            onClick={()=>setDiurnalPlaying(p=>!p)}>
+            {diurnalPlaying?<Pause size={17}/>:<Play size={17}/>}
+            {diurnalPlaying?"Pause motion":"Play East → West"}
+          </button>
+          <button type="button" className="classroom-diurnal-reset" onClick={()=>{
+            setDiurnalPlaying(false);setDiurnalDegrees(0);
+          }}><RotateCcw size={15}/> Reset</button>
+        </div>
+        <label className="classroom-diurnal-slider">
+          <span>Apparent daily rotation
+            <output>{(diurnalDegrees/15).toFixed(1)} h · {Math.round(diurnalDegrees)}°</output>
+          </span>
+          <input type="range" min="0" max="360" step="1" value={diurnalDegrees}
+            aria-label="Apparent daily East to West sky rotation in degrees"
+            onChange={e=>{
+              setDiurnalPlaying(false);
+              setDiurnalDegrees(Number(e.target.value));
+            }}/>
+        </label>
+        <p className="classroom-hint">
+          1 simulated sidereal day = 360°. The moving arrows show the
+          westward daily motion. The Sun's annual progress along the
+          Ecliptic is a different motion.
+        </p>
+      </div>
       <div className="classroom-tool-section classroom-view-section">
         <div className="classroom-section-title"><Compass size={15}/> Sphere camera</div>
         <button type="button" className={"classroom-hide-sphere"+(!showSphere?" is-hidden":"")}
@@ -1977,7 +2066,10 @@ export function ClassroomApp(){
           <button className={view==="inside"?"selected":""} onClick={()=>setView("inside")}>Inside view</button>
         </div>
         <div className="classroom-direction-buttons">
-          {([["N",[0,0,-1]],["S",[0,0,1]],["E",[1,0,0]],["W",[-1,0,0]],["Top",[0,1,0.0001]],["Bottom",[0,-1,0.0001]]] as [string,Vec][]).map(([name,dir])=>(
+          {([
+            ...observerCompassPositions(observer).map(c=>[c.name,t(c.direction)] as [string,Vec]),
+            ["Top",t(observerBasis.up)],["Bottom",t(observerBasis.up.clone().negate())]
+          ] as [string,Vec][]).map(([name,dir])=>(
             <button key={name} onClick={()=>setCmd(old=>({number:old.number+1,dir}))}>{name}</button>
           ))}
         </div>
@@ -2034,6 +2126,7 @@ export function ClassroomApp(){
         <button onClick={clear} disabled={!pending&&!pendingScreen&&!pendingVertices.length&&!pendingScreenVertices.length&&marks.length===0&&strokes.length===0&&texts.length===0}><Eraser size={15}/> Clear</button>
         <button onClick={()=>{cancelHold();setLineMenu(null);setCirclePending(null);setNameTask(null);setSelectedLineKey("");setNameDraft("");setMarks([]);setStrokes([]);setTexts([]);setJoinFrom(null);setHistory([]);setFuture([]);setCompassVisible(false);setPending(null);setPendingScreen(null);setPendingVertices([]);setPendingScreenVertices([]);setEdit(null);setShowSphere(true);setShowNames(true);setRulerVisible(false);setProtractorVisible(false);setVisible(DEFAULT_VISIBLE);setSeasons(SEASONS.map(s=>s.longitude));setZenith(true);setNadir(true);setDirections(true);setView("outside");setCmd(old=>({number:old.number+1,dir:[0,0,1]}));
           setObserver({...DEFAULT_OBSERVER});setShowObserver(true);setObserverMoveMode(false);
+    setDiurnalPlaying(false);setDiurnalDegrees(0);
           setShape(true);chooseTool("orbit");}}><RotateCcw size={15}/> Reset</button>
       </div>
     </aside>
