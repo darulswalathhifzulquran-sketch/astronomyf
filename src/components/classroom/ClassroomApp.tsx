@@ -449,12 +449,12 @@ function SkyMotionTracer({point,pole,color}:{point:THREE.Vector3;pole:THREE.Vect
   return <group>
     <mesh position={tail} raycast={()=>null}>
       <sphereGeometry args={[.020,12,10]}/>
-      <meshBasicMaterial color={color} depthWrite={false} depthTest={false}/>
+      <meshBasicMaterial color={color} depthWrite={false} depthTest/>
     </mesh>
     <Line points={[tail,tip]} color={color} lineWidth={2.5}
-      depthWrite={false} depthTest={false} raycast={()=>null}/>
+      depthWrite={false} depthTest raycast={()=>null}/>
     <Line points={[wing1,tip,wing2]} color={color} lineWidth={2.5}
-      depthWrite={false} depthTest={false} raycast={()=>null}/>
+      depthWrite={false} depthTest raycast={()=>null}/>
   </group>;
 }
 function Sphere({geometry,sky,lite,zenith,nadir,directions,seasons,marks,texts,pending,tool,color,view,cmd,showSphere,showNames,edit,draft,canOrbit,fullLock,observer,showObserver,showEquatorMotion,showEclipticMotion}:{
@@ -2015,6 +2015,42 @@ export function ClassroomApp(){
         </button>
         <p className="classroom-hint">Shape ON: Pen and Line follow the ball skin. Shape OFF: outside = flat ink; inside = 3D straight chords, not surface arcs. A ruler guides pen strokes into a precise straight line.</p>
       </div>
+      <div className="classroom-tool-section classroom-diurnal-motion-section">
+        <div className="classroom-section-title"><RotateCcw size={15}/> Daily East–West Motion</div>
+        <p className="classroom-hint" dir="auto">
+          مُعَدِّلُ النَّهَارِ &amp; مِنْطَقَةُ الْبُرُوجِ · The apparent
+          celestial sky travels East → West around Earth's polar axis.
+          The Equator stays a full great circle while points along it move;
+          the Ecliptic keeps its 23.4° tilt. Observer, Earth and local horizon stay fixed.
+        </p>
+        <div className="classroom-diurnal-controls">
+          <button type="button" className={diurnalPlaying?"playing":""}
+            aria-pressed={diurnalPlaying} disabled={fullLock}
+            onClick={()=>setDiurnalPlaying(p=>!p)}>
+            {diurnalPlaying?<Pause size={17}/>:<Play size={17}/>}
+            {diurnalPlaying?"Pause motion":"Play East → West"}
+          </button>
+          <button type="button" className="classroom-diurnal-reset" onClick={()=>{
+            setDiurnalPlaying(false);setDiurnalDegrees(0);
+          }}><RotateCcw size={15}/> Reset</button>
+        </div>
+        <label className="classroom-diurnal-slider">
+          <span>Apparent daily rotation
+            <output>{(diurnalDegrees/15).toFixed(1)} h · {Math.round(diurnalDegrees)}°</output>
+          </span>
+          <input type="range" min="0" max="360" step="1" value={diurnalDegrees}
+            aria-label="Apparent daily East to West sky rotation in degrees"
+            onChange={e=>{
+              setDiurnalPlaying(false);
+              setDiurnalDegrees(Number(e.target.value));
+            }}/>
+        </label>
+        <p className="classroom-hint">
+          1 simulated sidereal day = 360°. The moving arrows show the
+          westward daily motion. The Sun's annual progress along the
+          Ecliptic is a different motion.
+        </p>
+      </div>
       <div className="classroom-tool-section classroom-view-section">
         <div className="classroom-section-title"><Compass size={15}/> Sphere camera</div>
         <button type="button" className={"classroom-hide-sphere"+(!showSphere?" is-hidden":"")}
@@ -2030,7 +2066,10 @@ export function ClassroomApp(){
           <button className={view==="inside"?"selected":""} onClick={()=>setView("inside")}>Inside view</button>
         </div>
         <div className="classroom-direction-buttons">
-          {([["N",[0,0,-1]],["S",[0,0,1]],["E",[1,0,0]],["W",[-1,0,0]],["Top",[0,1,0.0001]],["Bottom",[0,-1,0.0001]]] as [string,Vec][]).map(([name,dir])=>(
+          {([
+            ...observerCompassPositions(observer).map(c=>[c.name,t(c.direction)] as [string,Vec]),
+            ["Top",t(observerBasis.up)],["Bottom",t(observerBasis.up.clone().negate())]
+          ] as [string,Vec][]).map(([name,dir])=>(
             <button key={name} onClick={()=>setCmd(old=>({number:old.number+1,dir}))}>{name}</button>
           ))}
         </div>
