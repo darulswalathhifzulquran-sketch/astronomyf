@@ -459,10 +459,10 @@ function Sphere({geometry,sky,lite,zenith,nadir,directions,seasons,marks,texts,p
     {geometry.map(entry=><ClassroomGeometryLayer key={entry.layer.id} entry={entry}
       view={view} showSphere={showSphere} showNames={showNames} lite={lite}/>)}
     {directions&&([
-      [observerFrame(observer).north.clone().multiplyScalar(1.16),"N","North"],
-      [observerFrame(observer).south.clone().multiplyScalar(1.16),"S","South"],
-      [observerFrame(observer).east.clone().multiplyScalar(1.16),"E","East"],
-      [observerFrame(observer).east.clone().multiplyScalar(-1.16),"W","West"]
+      [observerFrame(observer).north.clone().multiplyScalar(1.16),"E","East"],
+      [observerFrame(observer).south.clone().multiplyScalar(1.16),"W","West"],
+      [observerFrame(observer).east.clone().multiplyScalar(1.16),"N","North"],
+      [observerFrame(observer).east.clone().multiplyScalar(-1.16),"S","South"]
     ] as const).map(([p,ar,en])=><Tag key={ar} p={p} ar={ar} en={en} view={view} showSphere={showSphere} color="#b8ddff"/>)}
     {zenith&&<Tag p={observerFrame(observer).up.clone().multiplyScalar(1.18)}
       ar="سَمْتُ الرَّأْسِ" en="Zenith" showSphere={showSphere} color="#cfe8ff" view={view}/>}
