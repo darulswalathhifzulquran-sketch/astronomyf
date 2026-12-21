@@ -281,20 +281,28 @@ const LABEL_RESERVED_POINTS=[
   V(0,1.18,0),V(0,-1.18,0),
   V(-1.12,0.22,0),V(1.12,0.22,0),
 ];
-function CircleName({layer,lines,index,view}:{
+function CircleName({layer,lines,index,view,observer}:{
   layer:LayerDef;lines:THREE.Vector3[][];index:number;view:View;
+  observer:ObserverLocation;
 }){
   const group=useRef<THREE.Group>(null);
   const element=useRef<HTMLDivElement>(null);
   const sample=useMemo(()=>new THREE.Vector3(),[]);
+  // Compass and zenith tags follow the person on Earth. Reserve the
+  // corresponding *current* world positions, not their stale default axes,
+  // so round names do not overlap E/W or the meridian markers after moving.
+  const reservedPoints=useMemo(()=>{
+    const f=observerFrame(observer);
+    return LABEL_RESERVED_POINTS.map(point=>f.localToWorld(point));
+  },[observer]);
   const projectedReserved=useMemo(()=>
-    LABEL_RESERVED_POINTS.map(()=>new THREE.Vector3()),[]);
+    reservedPoints.map(()=>new THREE.Vector3()),[reservedPoints]);
   useFrame(({camera})=>{
     if(!group.current||!element.current)return;
     // Demand-driven frames can be sparse; always update the label when camera moves.
     const [targetX,targetY]=LABEL_TARGETS[index]??[0,0];
-    for(let i=0;i<LABEL_RESERVED_POINTS.length;i++)
-      projectedReserved[i]!.copy(LABEL_RESERVED_POINTS[i]!).project(camera);
+    for(let i=0;i<reservedPoints.length;i++)
+      projectedReserved[i]!.copy(reservedPoints[i]!).project(camera);
     let bestPoint:THREE.Vector3|null=null;
     let bestScore=Number.POSITIVE_INFINITY;
     for(const pts of lines){
@@ -330,9 +338,10 @@ function CircleName({layer,lines,index,view}:{
 }
 
 const ClassroomGeometryLayer=memo(function ClassroomGeometryLayer({
-  entry,view,showSphere,showNames,lite
+  entry,view,showSphere,showNames,lite,observer
 }:{
-  entry:GeometryEntry;view:View;showSphere:boolean;showNames:boolean;lite:boolean
+  entry:GeometryEntry;view:View;showSphere:boolean;showNames:boolean;lite:boolean;
+  observer:ObserverLocation;
 }){
   const {layer,lines,label}=entry;
   const sampled=useMemo(()=>lines.map(pts=>{
@@ -346,7 +355,7 @@ const ClassroomGeometryLayer=memo(function ClassroomGeometryLayer({
       transparent opacity={0.98} depthTest={showSphere&&view==="outside"}
       depthWrite={false} raycast={()=>null}/>)}
     {showNames&&lines.length>0&&(layer.group==="great"
-      ?<CircleName layer={layer} lines={lines} index={layer.num-1} view={view}/>
+      ?<CircleName layer={layer} lines={lines} index={layer.num-1} view={view} observer={observer}/>
       :!lite&&label&&<Tag p={label.clone().normalize().multiplyScalar(1.12)}
         ar={layer.ar} en={layer.en} color={layer.color} view={view} showSphere={showSphere}/>)}
   </group>;
@@ -486,7 +495,8 @@ function Sphere({geometry,sky,lite,zenith,nadir,directions,seasons,marks,texts,p
     </>}
     <ClassroomEarth observer={observer} showObserver={showObserver} view={view}/>
     {geometry.map(entry=><ClassroomGeometryLayer key={entry.layer.id} entry={entry}
-      view={view} showSphere={showSphere} showNames={showNames} lite={lite}/>)}
+      view={view} showSphere={showSphere} showNames={showNames} lite={lite}
+      observer={observer}/>)}
     {showEquatorMotion&&<SkyMotionTracer point={sky.eclToLocal(0)} pole={sky.P}
       color="#f5c542"/>}
     {showEclipticMotion&&<SkyMotionTracer point={sky.eclToLocal(90)} pole={sky.P}
