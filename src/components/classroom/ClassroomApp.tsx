@@ -4,7 +4,7 @@ import { Html, Line, OrbitControls } from "@react-three/drei";
 import { Link } from "@tanstack/react-router";
 import * as THREE from "three";
 import type { OrbitControls as OrbitImpl } from "three-stdlib";
-import { ArrowLeft, Check, Compass, Eraser, Eye, EyeOff, Maximize2, MousePointer2, Palette, PenLine, RotateCcw, Ruler, Slash, Undo2, X, Shapes, Triangle, DraftingCompass, Redo2, Settings2, Gauge, Save, FolderOpen, FilePlus2, FileDown, FileUp, Link2, Type, Trash2, Pencil, Crosshair, Circle as CircleIcon, LockKeyhole, LockKeyholeOpen, UserRound, MapPin } from "lucide-react";
+import { ArrowLeft, Check, Compass, Eraser, Eye, EyeOff, Maximize2, MousePointer2, Palette, PenLine, RotateCcw, Ruler, Slash, Undo2, X, Shapes, Triangle, DraftingCompass, Redo2, Settings2, Gauge, Save, FolderOpen, FilePlus2, FileDown, FileUp, Link2, Type, Trash2, Pencil, Crosshair, Circle as CircleIcon, LockKeyhole, LockKeyholeOpen, UserRound, MapPin, Play, Pause } from "lucide-react";
 import { LAYERS, type LayerDef } from "@/data/layers";
 import { buildLayer } from "@/lib/astronomy/layerGeometry";
 import { computeSky } from "@/lib/astronomy/sky";
@@ -19,11 +19,12 @@ import { pickDrawnLine, pressHasMoved, type DrawnLineCandidate, type LinePick } 
 import { sphericalRoundPoints, roundLabelAnchor, type CircleOrientation } from "./freeCircleGeometry";
 import { ClassroomEarth } from "./ClassroomEarth";
 import {
-  observerCelestialSky, observerFrame, referenceCelestialRotation,
+  observerCelestialSky, observerFrame, observerCompassPositions, referenceCelestialRotation,
   earthObserverFromScreen, DEFAULT_OBSERVER, safeObserverLocation,
   type ObserverLocation,
 } from "./observerGeometry";
 import { classroomLockPermissions } from "./classroomCameraLocks";
+import {apparentSkyPhase,westwardMotionTangent,nextSkyMotionDegrees} from "./celestialMotion";
 import "./Classroom.css";
 import "./ClassroomEnhancements.css";
 
@@ -43,7 +44,7 @@ type ProjectData = {
   visible:string[]; zenith:boolean; nadir:boolean; directions:boolean; seasons:number[];
   showSphere:boolean; showNames:boolean; view:View; shape:boolean; placement:Place; circleRadius?:number; equatorLock?:boolean; // legacy import only, no longer applied
   color:string; width:number; marks:Mark[]; strokes:Stroke[]; texts:TextAnnotation[];
-  observer?:ObserverLocation; showObserver?:boolean;
+  observer?:ObserverLocation; showObserver?:boolean; diurnalDegrees?:number;
 };
 function validProjectData(value:unknown):value is ProjectData {
   if(!value||typeof value!=="object")return false;
@@ -58,6 +59,8 @@ function validProjectData(value:unknown):value is ProjectData {
     (p.circleRadius===undefined||(typeof p.circleRadius==="number"&&p.circleRadius>=0.12&&p.circleRadius<=0.48))&&
     (p.equatorLock===undefined||typeof p.equatorLock==="boolean")&&
     (p.showObserver===undefined||typeof p.showObserver==="boolean")&&
+    (p.diurnalDegrees===undefined||(typeof p.diurnalDegrees==="number"&&
+      Number.isFinite(p.diurnalDegrees)&&p.diurnalDegrees>=0&&p.diurnalDegrees<=360))&&
     (p.observer===undefined||!!p.observer&&typeof p.observer==="object"&&
       typeof p.observer.latitude==="number"&&Number.isFinite(p.observer.latitude)&&
       Math.abs(p.observer.latitude)<=90&&typeof p.observer.longitude==="number"&&
@@ -513,6 +516,20 @@ export function ClassroomApp(){
   const [view,setView]=useState<View>("outside");
   const [cmd,setCmd]=useState<CameraCmd>({number:0,dir:[0,0,1]});
   const [fullLock,setFullLock]=useState(false);
+  const [diurnalDegrees,setDiurnalDegrees]=useState(0);
+  const [diurnalPlaying,setDiurnalPlaying]=useState(false);
+  // Replay the apparent daily east-to-west motion in a deliberately
+  // economical ~8 fps mode; the canvas otherwise stays demand-driven.
+  useEffect(()=>{
+    if(!diurnalPlaying||fullLock)return;
+    let previous=Date.now();
+    const id=window.setInterval(()=>{
+      const now=Date.now(),elapsed=now-previous;
+      previous=now;
+      setDiurnalDegrees(deg=>nextSkyMotionDegrees(deg,elapsed));
+    },120);
+    return ()=>window.clearInterval(id);
+  },[diurnalPlaying,fullLock]);
   const [showObserver,setShowObserver]=useState(true);
   const [observer,setObserver]=useState<ObserverLocation>({...DEFAULT_OBSERVER});
   const [observerMoveMode,setObserverMoveMode]=useState(false);
@@ -556,8 +573,11 @@ export function ClassroomApp(){
   useEffect(()=>()=>cancelHold(),[]);
   const [marks,setMarks]=useState<Mark[]>([]);
   const celestialPhase=useMemo(()=>referenceCelestialRotation(SKY_DATE),[]);
-  const observerSky=useMemo(()=>observerCelestialSky(SKY_DATE,observer,celestialPhase),
-    [observer,celestialPhase]);
+  const currentSkyPhase=useMemo(
+    ()=>apparentSkyPhase(celestialPhase,diurnalDegrees),
+    [celestialPhase,diurnalDegrees]);
+  const observerSky=useMemo(()=>observerCelestialSky(SKY_DATE,observer,currentSkyPhase),
+    [observer,currentSkyPhase]);
   const classroomSky=observerSky.world;
   const localSky=observerSky.local;
   const observerBasis=observerSky.frame;
@@ -703,6 +723,7 @@ export function ClassroomApp(){
     setPendingVertices([]);setPendingScreenVertices([]);
     setDrawing(null);setHollowPenDraft([]);hollowDraftRef.current=[];
     setMobilePanel("none");
+    setDiurnalPlaying(false);
     setFullLock(true);
     setInfo("FULL LOCK ON — editing, drawing, line movement and camera controls are frozen. Use Unlock in the header.");
   };
@@ -1510,7 +1531,7 @@ export function ClassroomApp(){
 
   const captureProject=():ProjectData=>({visible,zenith,nadir,directions,seasons,showSphere,showNames,
     view,shape,placement,color,width,marks,strokes,texts,
-    observer,showObserver});
+    observer,showObserver,diurnalDegrees});
   const applyProject=(data:ProjectData)=>{
     setVisible(data.visible);setZenith(data.zenith);setNadir(data.nadir);setDirections(data.directions);
     setSeasons(data.seasons);setShowSphere(data.showSphere);setShowNames(data.showNames);
@@ -1518,6 +1539,8 @@ export function ClassroomApp(){
     setObserver(safeObserverLocation(data.observer??DEFAULT_OBSERVER));
     setShowObserver(data.showObserver??true);
     setObserverMoveMode(false);
+    setDiurnalPlaying(false);
+    setDiurnalDegrees(data.diurnalDegrees??0);
     setShape(data.shape);setPlacement(data.placement);
     setColor(data.color);setHexDraft(data.color);setWidth(data.width);setCirclePending(null);
     cancelHold();setLineMenu(null);setEdit(null);
@@ -1600,6 +1623,7 @@ export function ClassroomApp(){
     setZenith(true);setNadir(true);setDirections(true);setShowSphere(true);setShowNames(true);
     setShape(true);setPlacement("inside");setView("outside");setCirclePending(null);
     setObserver({...DEFAULT_OBSERVER});setShowObserver(true);setObserverMoveMode(false);
+    setDiurnalPlaying(false);setDiurnalDegrees(0);
     setCmd(old=>({number:old.number+1,dir:[0,0,1]}));
     chooseTool("orbit");setActiveProjectId(null);setSelectedProjectId("");
     setProjectName("Untitled Classroom");setInfo("New classroom project ready.");
@@ -2034,6 +2058,7 @@ export function ClassroomApp(){
         <button onClick={clear} disabled={!pending&&!pendingScreen&&!pendingVertices.length&&!pendingScreenVertices.length&&marks.length===0&&strokes.length===0&&texts.length===0}><Eraser size={15}/> Clear</button>
         <button onClick={()=>{cancelHold();setLineMenu(null);setCirclePending(null);setNameTask(null);setSelectedLineKey("");setNameDraft("");setMarks([]);setStrokes([]);setTexts([]);setJoinFrom(null);setHistory([]);setFuture([]);setCompassVisible(false);setPending(null);setPendingScreen(null);setPendingVertices([]);setPendingScreenVertices([]);setEdit(null);setShowSphere(true);setShowNames(true);setRulerVisible(false);setProtractorVisible(false);setVisible(DEFAULT_VISIBLE);setSeasons(SEASONS.map(s=>s.longitude));setZenith(true);setNadir(true);setDirections(true);setView("outside");setCmd(old=>({number:old.number+1,dir:[0,0,1]}));
           setObserver({...DEFAULT_OBSERVER});setShowObserver(true);setObserverMoveMode(false);
+    setDiurnalPlaying(false);setDiurnalDegrees(0);
           setShape(true);chooseTool("orbit");}}><RotateCcw size={15}/> Reset</button>
       </div>
     </aside>
