@@ -281,20 +281,28 @@ const LABEL_RESERVED_POINTS=[
   V(0,1.18,0),V(0,-1.18,0),
   V(-1.12,0.22,0),V(1.12,0.22,0),
 ];
-function CircleName({layer,lines,index,view}:{
+function CircleName({layer,lines,index,view,observer}:{
   layer:LayerDef;lines:THREE.Vector3[][];index:number;view:View;
+  observer:ObserverLocation;
 }){
   const group=useRef<THREE.Group>(null);
   const element=useRef<HTMLDivElement>(null);
   const sample=useMemo(()=>new THREE.Vector3(),[]);
+  // Compass and zenith tags follow the person on Earth. Reserve the
+  // corresponding *current* world positions, not their stale default axes,
+  // so round names do not overlap E/W or the meridian markers after moving.
+  const reservedPoints=useMemo(()=>{
+    const f=observerFrame(observer);
+    return LABEL_RESERVED_POINTS.map(point=>f.localToWorld(point));
+  },[observer]);
   const projectedReserved=useMemo(()=>
-    LABEL_RESERVED_POINTS.map(()=>new THREE.Vector3()),[]);
+    reservedPoints.map(()=>new THREE.Vector3()),[reservedPoints]);
   useFrame(({camera})=>{
     if(!group.current||!element.current)return;
     // Demand-driven frames can be sparse; always update the label when camera moves.
     const [targetX,targetY]=LABEL_TARGETS[index]??[0,0];
-    for(let i=0;i<LABEL_RESERVED_POINTS.length;i++)
-      projectedReserved[i]!.copy(LABEL_RESERVED_POINTS[i]!).project(camera);
+    for(let i=0;i<reservedPoints.length;i++)
+      projectedReserved[i]!.copy(reservedPoints[i]!).project(camera);
     let bestPoint:THREE.Vector3|null=null;
     let bestScore=Number.POSITIVE_INFINITY;
     for(const pts of lines){
@@ -330,9 +338,10 @@ function CircleName({layer,lines,index,view}:{
 }
 
 const ClassroomGeometryLayer=memo(function ClassroomGeometryLayer({
-  entry,view,showSphere,showNames,lite
+  entry,view,showSphere,showNames,lite,observer
 }:{
-  entry:GeometryEntry;view:View;showSphere:boolean;showNames:boolean;lite:boolean
+  entry:GeometryEntry;view:View;showSphere:boolean;showNames:boolean;lite:boolean;
+  observer:ObserverLocation;
 }){
   const {layer,lines,label}=entry;
   const sampled=useMemo(()=>lines.map(pts=>{
@@ -346,7 +355,7 @@ const ClassroomGeometryLayer=memo(function ClassroomGeometryLayer({
       transparent opacity={0.98} depthTest={showSphere&&view==="outside"}
       depthWrite={false} raycast={()=>null}/>)}
     {showNames&&lines.length>0&&(layer.group==="great"
-      ?<CircleName layer={layer} lines={lines} index={layer.num-1} view={view}/>
+      ?<CircleName layer={layer} lines={lines} index={layer.num-1} view={view} observer={observer}/>
       :!lite&&label&&<Tag p={label.clone().normalize().multiplyScalar(1.12)}
         ar={layer.ar} en={layer.en} color={layer.color} view={view} showSphere={showSphere}/>)}
   </group>;
@@ -486,7 +495,8 @@ function Sphere({geometry,sky,lite,zenith,nadir,directions,seasons,marks,texts,p
     </>}
     <ClassroomEarth observer={observer} showObserver={showObserver} view={view}/>
     {geometry.map(entry=><ClassroomGeometryLayer key={entry.layer.id} entry={entry}
-      view={view} showSphere={showSphere} showNames={showNames} lite={lite}/>)}
+      view={view} showSphere={showSphere} showNames={showNames} lite={lite}
+      observer={observer}/>)}
     {showEquatorMotion&&<SkyMotionTracer point={sky.eclToLocal(0)} pole={sky.P}
       color="#f5c542"/>}
     {showEclipticMotion&&<SkyMotionTracer point={sky.eclToLocal(90)} pole={sky.P}
@@ -616,8 +626,9 @@ export function ClassroomApp(){
     .filter(layer=>visible.includes(layer.id))
     .map(layer=>{
       const geometry=buildLayer(layer.id,localSky);
-      const localLines=geometry.lines.length?geometry.lines:
-        layer.num===9?[greatCircle(planeNormal(localSky.K,V(0,1,0)))]:[];
+      // Do not invent a replacement when a geometrically undefined circle
+      // has no lines (e.g. K coinciding with the observer's Zenith).
+      const localLines=geometry.lines;
       return {
         layer,
         lines:localLines.map(line=>line.map(p=>observerBasis.localToWorld(p))),
@@ -1777,7 +1788,7 @@ export function ClassroomApp(){
         <div className="classroom-name-actions">
           <button className="classroom-tiny" aria-pressed={showNames}
             onClick={()=>setShowNames(x=>!x)}>{showNames?"Hide names":"Show names"}</button>
-          <button className="classroom-tiny" onClick={()=>setVisible(GEOMETRY.filter(l=>l.status!=="review"||l.num===9).every(l=>visible.includes(l.id))?[]:GEOMETRY.filter(l=>l.status!=="review"||l.num===9).map(l=>l.id))}>{GEOMETRY.filter(l=>l.status!=="review"||l.num===9).every(l=>visible.includes(l.id))?"Hide all":"Show all"}</button>
+          <button className="classroom-tiny" onClick={()=>setVisible(GEOMETRY.filter(l=>l.status!=="review").every(l=>visible.includes(l.id))?[]:GEOMETRY.filter(l=>l.status!=="review").map(l=>l.id))}>{GEOMETRY.filter(l=>l.status!=="review").every(l=>visible.includes(l.id))?"Hide all":"Show all"}</button>
         </div></div>
       <div className="classroom-circle-list">
         <p className="classroom-equinox-note" role="note" dir="auto">
@@ -1810,7 +1821,7 @@ export function ClassroomApp(){
             <small>{l.en}{l.status==="review"?" · Awaiting source verification":""}</small></span>
           <span className="classroom-circle-check">{visible.includes(l.id)&&<Check size={14}/>}</span>
         </label>)}</div>
-      <p className="classroom-source-note">Circle 9 is schematic. Arcs needing primary-source verification are listed but cannot yet be enabled.</p>
+      <p className="classroom-source-note">All 10 Great Circles and the 3 Small-Circle groups use defined spherical geometry. Arcs 28–30 still require primary-source verification and remain disabled.</p>
     </aside>
     <aside className="classroom-tools classroom-glass" inert={fullLock}
       aria-label="Whiteboard drawing tools">
