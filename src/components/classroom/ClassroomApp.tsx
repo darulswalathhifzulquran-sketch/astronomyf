@@ -432,12 +432,38 @@ function MarkLine({mark,view,showSphere,edit}:{mark:Mark;view:View;showSphere:bo
     })}
   </group>;
 }
-function Sphere({geometry,sky,lite,zenith,nadir,directions,seasons,marks,texts,pending,tool,color,view,cmd,showSphere,showNames,edit,draft,canOrbit,fullLock,observer,showObserver}:{
+/** Small moving tracer + tangent arrow shows East→West on a sky ring.
+ * Equator's circular locus stays fixed under axial rotation, even though
+ * individual equatorial positions really do move westward.
+ */
+function SkyMotionTracer({point,pole,color}:{point:THREE.Vector3;pole:THREE.Vector3;color:string;}){
+  const tangent=westwardMotionTangent(point,pole);
+  const base=point.clone().normalize();
+  if(tangent.lengthSq()<.5)return null;
+  const at=(amount:number)=>base.clone().addScaledVector(tangent,amount)
+    .normalize().multiplyScalar(1.038);
+  const tip=at(.084),tail=at(-.073),headBase=at(.041);
+  const sideways=new THREE.Vector3().crossVectors(base,tangent).normalize();
+  const wing1=headBase.clone().addScaledVector(sideways,.027).normalize().multiplyScalar(1.038);
+  const wing2=headBase.clone().addScaledVector(sideways,-.027).normalize().multiplyScalar(1.038);
+  return <group>
+    <mesh position={tail} raycast={()=>null}>
+      <sphereGeometry args={[.020,12,10]}/>
+      <meshBasicMaterial color={color} depthWrite={false} depthTest={false}/>
+    </mesh>
+    <Line points={[tail,tip]} color={color} lineWidth={2.5}
+      depthWrite={false} depthTest={false} raycast={()=>null}/>
+    <Line points={[wing1,tip,wing2]} color={color} lineWidth={2.5}
+      depthWrite={false} depthTest={false} raycast={()=>null}/>
+  </group>;
+}
+function Sphere({geometry,sky,lite,zenith,nadir,directions,seasons,marks,texts,pending,tool,color,view,cmd,showSphere,showNames,edit,draft,canOrbit,fullLock,observer,showObserver,showEquatorMotion,showEclipticMotion}:{
  geometry:GeometryEntry[];sky:ReturnType<typeof computeSky>;lite:boolean;
  zenith:boolean;nadir:boolean;directions:boolean;seasons:number[];
  marks:Mark[];texts:TextAnnotation[];pending:Vec|null;tool:Tool;color:string;view:View;cmd:CameraCmd;showSphere:boolean;showNames:boolean;
  edit:Edit|null;draft:Vec[];canOrbit:boolean;fullLock:boolean;
  observer:ObserverLocation;showObserver:boolean;
+ showEquatorMotion:boolean;showEclipticMotion:boolean;
 }){
   // All tool positions are resolved once from stage-relative pointer coordinates.
   // The invisible sphere is visual-only here; stage handles click raycasting.
@@ -461,12 +487,13 @@ function Sphere({geometry,sky,lite,zenith,nadir,directions,seasons,marks,texts,p
     <ClassroomEarth observer={observer} showObserver={showObserver} view={view}/>
     {geometry.map(entry=><ClassroomGeometryLayer key={entry.layer.id} entry={entry}
       view={view} showSphere={showSphere} showNames={showNames} lite={lite}/>)}
-    {directions&&([
-      [observerFrame(observer).north.clone().multiplyScalar(1.16),"E","East"],
-      [observerFrame(observer).south.clone().multiplyScalar(1.16),"W","West"],
-      [observerFrame(observer).east.clone().multiplyScalar(1.16),"N","North"],
-      [observerFrame(observer).east.clone().multiplyScalar(-1.16),"S","South"]
-    ] as const).map(([p,ar,en])=><Tag key={ar} p={p} ar={ar} en={en} view={view} showSphere={showSphere} color="#b8ddff"/>)}
+    {showEquatorMotion&&<SkyMotionTracer point={sky.eclToLocal(0)} pole={sky.P}
+      color="#f5c542"/>}
+    {showEclipticMotion&&<SkyMotionTracer point={sky.eclToLocal(90)} pole={sky.P}
+      color="#ff5d5d"/>}
+    {directions&&observerCompassPositions(observer).map(c=><Tag key={c.name}
+      p={c.direction.clone().multiplyScalar(1.16)} ar={c.name} en={c.label}
+      view={view} showSphere={showSphere} color="#b8ddff"/>)}
     {zenith&&<Tag p={observerFrame(observer).up.clone().multiplyScalar(1.18)}
       ar="سَمْتُ الرَّأْسِ" en="Zenith" showSphere={showSphere} color="#cfe8ff" view={view}/>}
     {nadir&&<Tag p={observerFrame(observer).up.clone().multiplyScalar(-1.18)}
@@ -1667,7 +1694,9 @@ export function ClassroomApp(){
           marks={sceneMarks} texts={texts} pending={pending} tool={tool} color={color} view={view} cmd={cmd}
           showSphere={showSphere} showNames={showNames} edit={edit} draft={hollowPenDraft}
           canOrbit={permissions.canOrbit&&!observerMoveMode} fullLock={fullLock}
-          observer={observer} showObserver={showObserver}/>
+          observer={observer} showObserver={showObserver}
+          showEquatorMotion={visible.includes("01_equator")}
+          showEclipticMotion={visible.includes("02_ecliptic")}/>
       </Canvas>
       <svg className="classroom-ink-layer" width="100%" height="100%"
         viewBox={"0 0 "+stageSize[0]+" "+stageSize[1]} preserveAspectRatio="none"
