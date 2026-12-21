@@ -49,20 +49,20 @@ export function buildLayer(id: string, s: SkyState): LayerGeom {
       const points=greatCircleThrough(P,K);
       return {lines:points?[points]:[],label:P.clone().add(K).normalize(),
         measure:`P–K = ${fmt(angleDeg(P,K))}`,
-        note:points?undefined:"Undefined when the two pole axes coincide."};
+        ...(points?{}:{note:"Undefined when the two pole axes coincide."})};
     }
     case "04_declination": {
       // Star hour circle: the celestial poles and the observed target.
       const points=greatCircleThrough(P,T);
       return {lines:points?[points]:[],label:T.clone(),measure:"through P & target",
-        note:points?undefined:"No unique hour circle at a celestial pole."};
+        ...(points?{}:{note:"No unique hour circle at a celestial pole."})};
     }
     case "05_latitude": {
       // Ecliptic latitude: the two ecliptic poles and the target.
       const points=greatCircleThrough(K,T);
       return {lines:points?[points]:[],label:K.clone().add(T).normalize(),
         measure:"through K & target",
-        note:points?undefined:"No unique latitude circle at an ecliptic pole."};
+        ...(points?{}:{note:"No unique latitude circle at an ecliptic pole."})};
     }
     case "06_horizon":
       // Observer's rational horizon, through N/E/S/W.
@@ -86,16 +86,16 @@ export function buildLayer(id: string, s: SkyState): LayerGeom {
       // Kashshaf Istilahat al-Funun / Sharh al-Mawaqif, section on circles.
       // Its plane is perpendicular to the horizontal/ecliptic-pole cross.
       const points=greatCircleThrough(ZENITH,K);
-      return {lines:points?[points]:[],label:points
-        ?ZENITH.clone().add(K).normalize():undefined,
-        note:points?undefined:"Coincident horizon/ecliptic poles: no unique great circle."};
+      return points
+        ?{lines:[points],label:ZENITH.clone().add(K).normalize()}
+        :{lines:[],note:"Coincident horizon/ecliptic poles: no unique great circle."};
     }
     case "10_altitude": {
       // The star's vertical: Zenith, Nadir and the selected star.
       const points=greatCircleThrough(ZENITH,T);
       return {lines:points?[points]:[],label:T.clone(),
         measure:`target alt ${fmt(Math.asin(Math.max(-1,Math.min(1,T.y))) / DEG)}`,
-        note:points?undefined:"No unique vertical circle at Zenith or Nadir."};
+        ...(points?{}:{note:"No unique vertical circle at Zenith or Nadir."})};
     }
     case "11_daily_circles": {
       const decs = [-45, -20, 20, 45];
