@@ -729,3 +729,87 @@
   opacity:.5;
   cursor:not-allowed;
 }
+
+
+/* Pausable apparent East→West sidereal motion; unobtrusive classroom UI. */
+.classroom-root.classroom-v2 .classroom-diurnal-motion-section{
+  display:flex;
+  flex-direction:column;
+  gap:11px;
+}
+.classroom-root.classroom-v2 .classroom-diurnal-motion-section .classroom-hint{
+  line-height:1.65;
+  overflow-wrap:anywhere;
+}
+.classroom-root.classroom-v2 .classroom-diurnal-controls{
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  gap:9px;
+}
+.classroom-root.classroom-v2 .classroom-diurnal-controls button{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:7px;
+  min-height:44px;
+  border:1px solid #aac2d6;
+  border-radius:10px;
+  padding:10px 12px;
+  background:#edf5fa;
+  color:#2b536f;
+  cursor:pointer;
+  font-size:12px;
+  font-weight:750;
+  white-space:nowrap;
+}
+.classroom-root.classroom-v2 .classroom-diurnal-controls button:first-child{
+  color:#fff;
+  background:#226b75;
+  border-color:#226b75;
+}
+.classroom-root.classroom-v2 .classroom-diurnal-controls button:first-child.playing{
+  background:#25556f;
+}
+.classroom-root.classroom-v2 .classroom-diurnal-controls button:focus-visible{
+  outline:2px solid #e2ab3d;
+  outline-offset:2px;
+}
+.classroom-root.classroom-v2 .classroom-diurnal-controls button:hover:not(:disabled){
+  filter:brightness(1.06);
+}
+.classroom-root.classroom-v2 .classroom-diurnal-slider{
+  display:flex;
+  flex-direction:column;
+  gap:9px;
+  padding:11px 12px;
+  border:1px solid #b3cbd6;
+  border-radius:10px;
+  background:#f0f7fa;
+  color:#375b72;
+  font-size:11px;
+  font-weight:750;
+}
+.classroom-root.classroom-v2 .classroom-diurnal-slider span{
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  gap:8px;
+}
+.classroom-root.classroom-v2 .classroom-diurnal-slider output{
+  font-variant-numeric:tabular-nums;
+  color:#185d69;
+  font-weight:800;
+  flex:0 0 auto;
+}
+.classroom-root.classroom-v2 .classroom-diurnal-slider input{
+  width:100%;
+  min-height:26px;
+  accent-color:#266f7a;
+}
+@media(max-width:480px){
+  .classroom-root.classroom-v2 .classroom-diurnal-controls button{
+    min-height:46px;
+    padding:10px 9px;
+    font-size:11px;
+  }
+}
