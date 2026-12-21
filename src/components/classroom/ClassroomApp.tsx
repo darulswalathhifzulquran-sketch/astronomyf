@@ -616,8 +616,9 @@ export function ClassroomApp(){
     .filter(layer=>visible.includes(layer.id))
     .map(layer=>{
       const geometry=buildLayer(layer.id,localSky);
-      const localLines=geometry.lines.length?geometry.lines:
-        layer.num===9?[greatCircle(planeNormal(localSky.K,V(0,1,0)))]:[];
+      // Do not invent a replacement when a geometrically undefined circle
+      // has no lines (e.g. K coinciding with the observer's Zenith).
+      const localLines=geometry.lines;
       return {
         layer,
         lines:localLines.map(line=>line.map(p=>observerBasis.localToWorld(p))),
@@ -1777,7 +1778,7 @@ export function ClassroomApp(){
         <div className="classroom-name-actions">
           <button className="classroom-tiny" aria-pressed={showNames}
             onClick={()=>setShowNames(x=>!x)}>{showNames?"Hide names":"Show names"}</button>
-          <button className="classroom-tiny" onClick={()=>setVisible(GEOMETRY.filter(l=>l.status!=="review"||l.num===9).every(l=>visible.includes(l.id))?[]:GEOMETRY.filter(l=>l.status!=="review"||l.num===9).map(l=>l.id))}>{GEOMETRY.filter(l=>l.status!=="review"||l.num===9).every(l=>visible.includes(l.id))?"Hide all":"Show all"}</button>
+          <button className="classroom-tiny" onClick={()=>setVisible(GEOMETRY.filter(l=>l.status!=="review").every(l=>visible.includes(l.id))?[]:GEOMETRY.filter(l=>l.status!=="review").map(l=>l.id))}>{GEOMETRY.filter(l=>l.status!=="review").every(l=>visible.includes(l.id))?"Hide all":"Show all"}</button>
         </div></div>
       <div className="classroom-circle-list">
         <p className="classroom-equinox-note" role="note" dir="auto">
@@ -1810,7 +1811,7 @@ export function ClassroomApp(){
             <small>{l.en}{l.status==="review"?" · Awaiting source verification":""}</small></span>
           <span className="classroom-circle-check">{visible.includes(l.id)&&<Check size={14}/>}</span>
         </label>)}</div>
-      <p className="classroom-source-note">Circle 9 is schematic. Arcs needing primary-source verification are listed but cannot yet be enabled.</p>
+      <p className="classroom-source-note">All 10 Great Circles and the 3 Small-Circle groups use defined spherical geometry. Arcs 28–30 still require primary-source verification and remain disabled.</p>
     </aside>
     <aside className="classroom-tools classroom-glass" inert={fullLock}
       aria-label="Whiteboard drawing tools">
